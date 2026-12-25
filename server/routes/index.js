@@ -1,0 +1,22 @@
+import { Router } from 'express';
+import { createAuthRouter } from './auth.js';
+import { createLotteriesRouter } from './lotteries.js';
+import { createMeRouter } from './me.js';
+import { createFilesRouter } from './files.js';
+import { createAdminRouter } from './admin.js';
+
+export function createApiRouter(deps) {
+  const router = Router();
+
+  router.get('/health', (_req, res) => {
+    res.json({ ok: true, name: 'catcat-lottery', time: new Date().toISOString() });
+  });
+
+  router.use('/auth', createAuthRouter(deps));
+  router.use('/lotteries', createLotteriesRouter(deps));
+  router.use('/me', createMeRouter(deps));
+  router.use('/admin', createAdminRouter(deps));
+  router.use('/', createFilesRouter(deps));
+
+  return router;
+}

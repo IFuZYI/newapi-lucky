@@ -1,0 +1,29 @@
+{
+  "name": "catcat-lottery",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CATCAT 抽奖 — New API access-token login raffle system",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "install:web": "pnpm --dir web install",
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"pnpm dev:server\" \"pnpm dev:web\"",
+    "dev:server": "node --watch server/index.js",
+    "dev:web": "pnpm --dir web dev",
+    "build": "pnpm --dir web build",
+    "start": "node server/index.js",
+    "test": "node --test test/",
+    "test:watch": "node --test --watch test/"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "supertest": "^7.3.2"
+  }
+}

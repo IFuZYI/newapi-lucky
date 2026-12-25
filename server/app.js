@@ -1,0 +1,96 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { AppError } from './errors.js';
+import { createAuthMiddleware, createRateLimiter, verifyNewApiKey } from './auth.js';
+import { createApiRouter } from './routes/index.js';
+
+function securityHeaders(_req, res, next) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  );
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  );
+  next();
+}
+
+function errorHandler(err, _req, res, next) {
+  if (res.headersSent) return next(err);
+
+  if (err instanceof AppError) {
+    return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+  }
+
+  if (err?.name === 'ZodError') {
+    return res.status(400).json({
+      error: { code: 'validation_error', message: err.issues?.[0]?.message || '参数校验失败' },
+    });
+  }
+
+  if (err?.name === 'MulterError') {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: { code: 'file_too_large', message: '文件超过大小限制' } });
+    }
+    return res.status(400).json({ error: { code: 'upload_error', message: '文件上传失败' } });
+  }
+
+  if (err instanceof SyntaxError && 'body' in err) {
+    return res.status(400).json({ error: { code: 'validation_error', message: '请求体格式错误' } });
+  }
+
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: { code: 'payload_too_large', message: '请求体过大' } });
+  }
+
+  console.error('[error]', err);
+  return res.status(500).json({ error: { code: 'internal_error', message: '服务器内部错误' } });
+}
+
+export function createApp({ config, db, verifyKey, clock = () => Date.now(), fetchImpl = fetch }) {
+  const app = express();
+  app.disable('x-powered-by');
+  if (config.trustProxy) app.set('trust proxy', 1);
+
+  app.use((req, _res, next) => {
+    req.now = clock();
+    next();
+  });
+  app.use(express.json({ limit: '1mb' }));
+  app.use(securityHeaders);
+  app.use(createAuthMiddleware({ db, config, clock }));
+
+  const verify = verifyKey ?? ((key) => verifyNewApiKey(key, config.newapiBaseUrl, fetchImpl));
+  const loginLimiter = createRateLimiter({ ...config.loginRateLimit, clock });
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+  app.use('/api', createApiRouter({ config, db, verifyKey: verify, clock, loginLimiter }));
+
+  app.use('/api', (_req, _res, next) => next(new AppError(404, 'not_found', '接口不存在')));
+
+  const indexFile = path.join(config.webDist, 'index.html');
+  if (fs.existsSync(indexFile)) {
+    app.use(express.static(config.webDist, { index: false, maxAge: '1h' }));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      if (path.extname(req.path)) return next();
+      return res.sendFile(indexFile);
+    });
+  }
+
+  app.use((_req, _res, next) => next(new AppError(404, 'not_found', '页面不存在')));
+  app.use(errorHandler);
+
+  return app;
+}

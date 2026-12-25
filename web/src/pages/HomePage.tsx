@@ -1,0 +1,205 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, formatDate } from '../api';
+import { useAuth } from '../auth';
+import type { LotterySummary } from '../types';
+import { CatMark } from '../components/CatMark';
+import { Countdown } from '../components/Countdown';
+import { StatusStamp } from '../components/StatusStamp';
+import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/States';
+
+const FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'open', label: '进行中' },
+  { key: 'upcoming', label: '即将开始' },
+  { key: 'ended', label: '待开奖' },
+  { key: 'drawn', label: '已开奖' },
+];
+
+export function HomePage() {
+  const { user } = useAuth();
+  const [items, setItems] = useState<LotterySummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('all');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api<{ items: LotterySummary[] }>('/api/lotteries');
+      setItems(data.items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载抽奖列表失败');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = useMemo(
+    () => (filter === 'all' ? items : items.filter((item) => item.phase === filter)),
+    [items, filter],
+  );
+
+  const featured = useMemo(
+    () => items.find((item) => item.phase === 'open') ?? items.find((item) => item.phase === 'upcoming') ?? null,
+    [items],
+  );
+
+  return (
+    <div className="container page">
+      <section className="hero">
+        <div className="hero__copy">
+          <h1>
+            把好运，
+            <br />
+            装进票根。
+          </h1>
+          <p className="hero__lead">
+            用你的 New API 访问令牌登录，参与 CATCAT 发起的抽奖。开奖结果公开可验证，奖品以文件形式发放，中奖后随时查看。
+          </p>
+          <div className="hero__actions">
+            {user ? (
+              <Link className="btn btn--primary" to="/me">
+                查看我的奖品
+              </Link>
+            ) : (
+              <Link className="btn btn--primary" to="/login">
+                用访问令牌登录
+              </Link>
+            )}
+            {user?.isAdmin ? (
+              <Link className="btn btn--ghost" to="/admin/lotteries/new">
+                创建抽奖
+              </Link>
+            ) : (
+              <a className="btn btn--ghost" href="#lotteries">
+                看看有哪些抽奖
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="hero__ticket ticket ticket--hero">
+          {featured ? (
+            <>
+              <div className="ticket__top">
+                <span className="ticket__brand">
+                  <CatMark size={22} />
+                  CATCAT 抽奖
+                </span>
+                <StatusStamp phase={featured.phase} />
+              </div>
+              <h2 className="ticket__title">{featured.title}</h2>
+              <p className="ticket__desc">{featured.description || '管理员还没有填写描述。'}</p>
+              <div className="ticket__divider" aria-hidden="true" />
+              <div className="ticket__meta">
+                <div>
+                  <span className="meta-label">{featured.phase === 'open' ? '距结束' : '距开始'}</span>
+                  <Countdown
+                    target={featured.phase === 'open' ? featured.endAt : featured.startAt}
+                    compact
+                  />
+                </div>
+                <div>
+                  <span className="meta-label">已参与</span>
+                  <strong>{featured.entryCount}</strong>
+                </div>
+                <div>
+                  <span className="meta-label">奖品</span>
+                  <strong>{featured.totalPrizeQuantity} 份</strong>
+                </div>
+              </div>
+              <Link to={`/lotteries/${featured.id}`} className="btn btn--ink btn--full">
+                查看这场抽奖
+              </Link>
+            </>
+          ) : (
+            <div className="ticket__placeholder">
+              <CatMark size={56} />
+              <h2>第一场抽奖还在路上</h2>
+              <p>管理员发布后，这里会出现正在进行的抽奖票根。</p>
+              {user?.isAdmin ? (
+                <Link className="btn btn--primary" to="/admin/lotteries/new">
+                  去创建抽奖
+                </Link>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section id="lotteries" className="section">
+        <div className="section-head section-head--wrap">
+          <h2>抽奖现场</h2>
+          <div className="filters" role="tablist" aria-label="按状态筛选">
+            {FILTERS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={filter === item.key}
+                className={`filter ${filter === item.key ? 'filter--active' : ''}`}
+                onClick={() => setFilter(item.key)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading ? (
+          <LoadingBlock label="正在把票根摆出来…" />
+        ) : error ? (
+          <ErrorBlock message={error} onRetry={load} />
+        ) : filtered.length === 0 ? (
+          <EmptyBlock title="这里暂时没有抽奖">
+            {filter === 'all' ? '等管理员发布第一场抽奖，票根就会出现在这里。' : '换一个筛选条件看看。'}
+          </EmptyBlock>
+        ) : (
+          <div className="lottery-grid">
+            {filtered.map((item) => (
+              <article key={item.id} className="ticket lottery-card">
+                <div className="ticket__top">
+                  <StatusStamp phase={item.phase} />
+                  <span className="ticket__id">NO. {String(item.id).padStart(4, '0')}</span>
+                </div>
+                <h3 className="lottery-card__title">
+                  <Link to={`/lotteries/${item.id}`}>{item.title}</Link>
+                </h3>
+                <p className="lottery-card__desc">{item.description || '暂无描述'}</p>
+                <div className="ticket__divider" aria-hidden="true" />
+                <div className="lottery-card__meta">
+                  <span>
+                    {item.prizeCount} 个奖品 · {item.totalPrizeQuantity} 份
+                  </span>
+                  <span>{item.entryCount} 人参与</span>
+                </div>
+                <div className="lottery-card__foot">
+                  <span className="muted">
+                    {item.phase === 'drawn' ? (
+                      `开奖于 ${formatDate(item.drawnAt)}`
+                    ) : item.phase === 'open' ? (
+                      <Countdown target={item.endAt} compact />
+                    ) : item.phase === 'upcoming' ? (
+                      `开始于 ${formatDate(item.startAt)}`
+                    ) : (
+                      '等待管理员开奖'
+                    )}
+                  </span>
+                  <Link className="text-link" to={`/lotteries/${item.id}`}>
+                    查看票根
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

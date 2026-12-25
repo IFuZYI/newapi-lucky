@@ -1,0 +1,670 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import request from 'supertest';
+import { makeTestContext, authed, verifierFor, ADMIN } from './helpers.js';
+import { verifyProof } from '../server/draw.js';
+
+async function createDraft(agent, csrf, overrides = {}) {
+  const now = Date.now();
+  const res = await agent
+    .post('/api/admin/lotteries')
+    .set('X-CSRF-Token', csrf)
+    .send({
+      title: '测试抽奖',
+      description: '测试描述',
+      rules: '测试规则',
+      startAt: now - 60_000,
+      endAt: now + 3_600_000,
+      ...overrides,
+    });
+  return res;
+}
+
+function addPrize(agent, csrf, lotteryId, options = {}) {
+  const {
+    name = '奖品',
+    description = '奖品描述',
+    quantity = 1,
+    sortOrder = 0,
+    file = 'hello prize',
+    filename = 'prize.txt',
+    contentType = 'text/plain',
+  } = options;
+  const req = agent
+    .post(`/api/admin/lotteries/${lotteryId}/prizes`)
+    .set('X-CSRF-Token', csrf)
+    .field('name', name)
+    .field('description', description)
+    .field('quantity', String(quantity))
+    .field('sortOrder', String(sortOrder));
+  if (file !== null) {
+    req.attach('file', Buffer.isBuffer(file) ? file : Buffer.from(file), { filename, contentType });
+  }
+  return req;
+}
+
+function publish(agent, csrf, id) {
+  return agent.post(`/api/admin/lotteries/${id}/publish`).set('X-CSRF-Token', csrf);
+}
+
+function draw(agent, csrf, id, body = {}) {
+  return agent.post(`/api/admin/lotteries/${id}/draw`).set('X-CSRF-Token', csrf).send(body);
+}
+
+async function setupPublished(ctx, prizeOptions = {}, lotteryOptions = {}) {
+  const admin = await authed(ctx.app, 'nap_admin');
+  const draft = await createDraft(admin.agent, admin.csrf, lotteryOptions);
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  const id = draft.body.lottery.id;
+  const prize = await addPrize(admin.agent, admin.csrf, id, prizeOptions);
+  assert.equal(prize.status, 201, JSON.stringify(prize.body));
+  const pub = await publish(admin.agent, admin.csrf, id);
+  assert.equal(pub.status, 200, JSON.stringify(pub.body));
+  return { admin, id, prize: prize.body.prize };
+}
+
+test('admin routes require an admin session and CSRF', async () => {
+  const ctx = makeTestContext();
+  try {
+    const anon = await request(ctx.app).get('/api/admin/stats');
+    assert.equal(anon.status, 401);
+
+    const alice = await authed(ctx.app, 'nap_alice');
+    const forbidden = await alice.agent.get('/api/admin/stats');
+    assert.equal(forbidden.status, 403);
+
+    const admin = await authed(ctx.app, 'nap_admin');
+    const noCsrf = await admin.agent.post('/api/admin/lotteries').send({ title: 'x' });
+    assert.equal(noCsrf.status, 403);
+    assert.equal(noCsrf.body.error.code, 'csrf_failed');
+
+    const ok = await createDraft(admin.agent, admin.csrf);
+    assert.equal(ok.status, 201);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('draft creation validates times and stays private until published', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const created = await createDraft(admin.agent, admin.csrf);
+    assert.equal(created.status, 201);
+    const lottery = created.body.lottery;
+    assert.equal(lottery.status, 'draft');
+    assert.match(lottery.seedCommitment, /^[0-9a-f]{64}$/);
+    assert.equal(lottery.seed, undefined);
+
+    const bad = await createDraft(admin.agent, admin.csrf, { startAt: 1000, endAt: 500 });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'validation_error');
+
+    const badTitle = await createDraft(admin.agent, admin.csrf, { title: '   ' });
+    assert.equal(badTitle.status, 400);
+
+    const publicList = await request(ctx.app).get('/api/lotteries');
+    assert.equal(publicList.status, 200);
+    assert.deepEqual(publicList.body.items, []);
+
+    const publicDetail = await request(ctx.app).get(`/api/lotteries/${lottery.id}`);
+    assert.equal(publicDetail.status, 404);
+
+    const adminDetail = await admin.agent.get(`/api/admin/lotteries/${lottery.id}`);
+    assert.equal(adminDetail.status, 200);
+    assert.equal(adminDetail.body.lottery.id, lottery.id);
+    assert.deepEqual(adminDetail.body.prizes, []);
+    assert.equal(adminDetail.body.lottery.seed, undefined);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('prize upload stores a file and publish requires at least one valid prize', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const id = draft.body.lottery.id;
+
+    const noPrize = await publish(admin.agent, admin.csrf, id);
+    assert.equal(noPrize.status, 409);
+    assert.equal(noPrize.body.error.code, 'no_prizes');
+
+    const missingFile = await addPrize(admin.agent, admin.csrf, id, { file: null });
+    assert.equal(missingFile.status, 400);
+    assert.equal(missingFile.body.error.code, 'file_required');
+
+    const badQty = await addPrize(admin.agent, admin.csrf, id, { quantity: 0 });
+    assert.equal(badQty.status, 400);
+
+    const uploaded = await addPrize(admin.agent, admin.csrf, id, {
+      name: '一等奖',
+      description: '一份文件',
+      quantity: 2,
+      sortOrder: 1,
+      file: 'hello prize',
+      filename: 'prize.txt',
+      contentType: 'text/plain',
+    });
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+    const prize = uploaded.body.prize;
+    assert.equal(prize.name, '一等奖');
+    assert.equal(prize.quantity, 2);
+    assert.equal(prize.fileName, 'prize.txt');
+    assert.equal(prize.fileSize, 11);
+    assert.equal(prize.fileMime, 'text/plain');
+    assert.equal(
+      prize.fileSha256,
+      crypto.createHash('sha256').update('hello prize').digest('hex'),
+    );
+
+    const row = ctx.db.prepare('SELECT * FROM prizes WHERE id = ?').get(prize.id);
+    const storedPath = path.join(ctx.config.uploadDir, row.file_key);
+    assert.equal(fs.existsSync(storedPath), true);
+    assert.equal(fs.readFileSync(storedPath, 'utf8'), 'hello prize');
+
+    const published = await publish(admin.agent, admin.csrf, id);
+    assert.equal(published.status, 200);
+    assert.equal(published.body.lottery.status, 'published');
+    assert.ok(published.body.lottery.publishedAt);
+
+    const again = await publish(admin.agent, admin.csrf, id);
+    assert.equal(again.status, 409);
+
+    const addAfterPublish = await addPrize(admin.agent, admin.csrf, id);
+    assert.equal(addAfterPublish.status, 409);
+    assert.equal(addAfterPublish.body.error.code, 'invalid_state');
+
+    const publicList = await request(ctx.app).get('/api/lotteries');
+    assert.equal(publicList.body.items.length, 1);
+    assert.equal(publicList.body.items[0].entryCount, 0);
+    assert.equal(publicList.body.items[0].prizeCount, 1);
+
+    const detail = await request(ctx.app).get(`/api/lotteries/${id}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.title, '测试抽奖');
+    assert.equal(detail.body.prizes.length, 1);
+    assert.equal(detail.body.prizes[0].fileName, 'prize.txt');
+    assert.equal(detail.body.prizes[0].fileKey, undefined);
+    assert.equal(detail.body.seed, null);
+    assert.equal(detail.body.proof, null);
+    assert.equal(detail.body.phase, 'open');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('users join once within the time window and capacity is enforced', async () => {
+  let now = 1_800_000_000_000;
+  const ctx = makeTestContext({ clock: () => now });
+  try {
+    const alice = await authed(ctx.app, 'nap_alice');
+    const bob = await authed(ctx.app, 'nap_bob');
+    const admin = await authed(ctx.app, 'nap_admin');
+
+    const draft = await createDraft(admin.agent, admin.csrf, {
+      startAt: now - 1000,
+      endAt: now + 60_000,
+    });
+    const id = draft.body.lottery.id;
+    await addPrize(admin.agent, admin.csrf, id, { quantity: 1 });
+    await publish(admin.agent, admin.csrf, id);
+
+    const anonJoin = await request(ctx.app).post(`/api/lotteries/${id}/join`);
+    assert.equal(anonJoin.status, 401);
+
+    const noCsrf = await alice.agent.post(`/api/lotteries/${id}/join`);
+    assert.equal(noCsrf.status, 403);
+
+    const joined = await alice.agent
+      .post(`/api/lotteries/${id}/join`)
+      .set('X-CSRF-Token', alice.csrf);
+    assert.equal(joined.status, 200, JSON.stringify(joined.body));
+    assert.ok(joined.body.entry.id);
+
+    const duplicate = await alice.agent
+      .post(`/api/lotteries/${id}/join`)
+      .set('X-CSRF-Token', alice.csrf);
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.body.error.code, 'already_joined');
+
+    const detail = await alice.agent.get(`/api/lotteries/${id}`);
+    assert.equal(detail.body.entryCount, 1);
+    assert.equal(detail.body.myEntry.id, joined.body.entry.id);
+    assert.equal(JSON.stringify(detail.body).includes('alice@example.com'), false);
+
+    const anonDetail = await request(ctx.app).get(`/api/lotteries/${id}`);
+    assert.equal(anonDetail.body.myEntry, null);
+
+    const bobDetail = await bob.agent.get(`/api/lotteries/${id}`);
+    assert.equal(bobDetail.body.myEntry, null);
+
+    const entries = await alice.agent.get('/api/me/entries');
+    assert.equal(entries.status, 200);
+    assert.equal(entries.body.items.length, 1);
+    assert.equal(entries.body.items[0].lotteryId, id);
+    assert.equal(entries.body.items[0].win, null);
+
+    // Capacity limit.
+    const limitedDraft = await createDraft(admin.agent, admin.csrf, {
+      startAt: now - 1000,
+      endAt: now + 60_000,
+      maxParticipants: 1,
+      title: '限额抽奖',
+    });
+    const limitedId = limitedDraft.body.lottery.id;
+    await addPrize(admin.agent, admin.csrf, limitedId, { quantity: 1 });
+    await publish(admin.agent, admin.csrf, limitedId);
+    const first = await alice.agent
+      .post(`/api/lotteries/${limitedId}/join`)
+      .set('X-CSRF-Token', alice.csrf);
+    assert.equal(first.status, 200);
+    const full = await bob.agent
+      .post(`/api/lotteries/${limitedId}/join`)
+      .set('X-CSRF-Token', bob.csrf);
+    assert.equal(full.status, 409);
+    assert.equal(full.body.error.code, 'full');
+
+    // Time window.
+    const timedDraft = await createDraft(admin.agent, admin.csrf, {
+      startAt: now + 10_000,
+      endAt: now + 20_000,
+      title: '定时抽奖',
+    });
+    const timedId = timedDraft.body.lottery.id;
+    await addPrize(admin.agent, admin.csrf, timedId, { quantity: 1 });
+    await publish(admin.agent, admin.csrf, timedId);
+
+    const early = await alice.agent
+      .post(`/api/lotteries/${timedId}/join`)
+      .set('X-CSRF-Token', alice.csrf);
+    assert.equal(early.status, 409);
+    assert.equal(early.body.error.code, 'not_started');
+
+    now += 11_000;
+    const onTime = await alice.agent
+      .post(`/api/lotteries/${timedId}/join`)
+      .set('X-CSRF-Token', alice.csrf);
+    assert.equal(onTime.status, 200);
+
+    now += 10_000;
+    const late = await bob.agent
+      .post(`/api/lotteries/${timedId}/join`)
+      .set('X-CSRF-Token', bob.csrf);
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error.code, 'ended');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('draw requires force before the end, is deterministic, verifiable and idempotent', async () => {
+  let now = 1_800_000_000_000;
+  const ctx = makeTestContext({ clock: () => now });
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const alice = await authed(ctx.app, 'nap_alice');
+    const bob = await authed(ctx.app, 'nap_bob');
+
+    const draft = await createDraft(admin.agent, admin.csrf, {
+      startAt: now - 1000,
+      endAt: now + 60_000,
+    });
+    const id = draft.body.lottery.id;
+    const prizeRes = await addPrize(admin.agent, admin.csrf, id, {
+      name: '唯一奖品',
+      quantity: 1,
+      file: 'winner content',
+      filename: 'winner.txt',
+    });
+    const prizeId = prizeRes.body.prize.id;
+    await publish(admin.agent, admin.csrf, id);
+
+    await alice.agent.post(`/api/lotteries/${id}/join`).set('X-CSRF-Token', alice.csrf);
+    await bob.agent.post(`/api/lotteries/${id}/join`).set('X-CSRF-Token', bob.csrf);
+
+    const nonAdmin = await alice.agent
+      .post(`/api/admin/lotteries/${id}/draw`)
+      .set('X-CSRF-Token', alice.csrf)
+      .send({});
+    assert.equal(nonAdmin.status, 403);
+
+    const early = await draw(admin.agent, admin.csrf, id);
+    assert.equal(early.status, 409);
+    assert.equal(early.body.error.code, 'not_ended');
+
+    const drawn = await draw(admin.agent, admin.csrf, id, { force: true });
+    assert.equal(drawn.status, 200, JSON.stringify(drawn.body));
+    assert.equal(drawn.body.lottery.status, 'drawn');
+    assert.equal(drawn.body.winners.length, 1);
+    assert.equal(verifyProof(drawn.body.proof).ok, true);
+    assert.equal(drawn.body.proof.seedCommitment, drawn.body.lottery.seedCommitment);
+    assert.equal(
+      crypto.createHash('sha256').update(Buffer.from(drawn.body.proof.seed, 'hex')).digest('hex'),
+      drawn.body.lottery.seedCommitment,
+    );
+
+    const winner = drawn.body.winners[0];
+    assert.ok([alice.user.username, bob.user.username].includes(winner.username));
+
+    const again = await draw(admin.agent, admin.csrf, id, { force: true });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.code, 'already_drawn');
+
+    const detail = await request(ctx.app).get(`/api/lotteries/${id}`);
+    assert.equal(detail.body.status, 'drawn');
+    assert.equal(detail.body.phase, 'drawn');
+    assert.equal(detail.body.seed, drawn.body.proof.seed);
+    assert.equal(verifyProof(detail.body.proof).ok, true);
+    assert.equal(detail.body.winners.length, 1);
+    assert.equal(detail.body.winners[0].winners.length, 1);
+    assert.equal(JSON.stringify(detail.body).includes('@example.com'), false);
+
+    // Winner/loser access to the prize file.
+    const winnerAgent = winner.username === 'alice' ? alice : bob;
+    const loserAgent = winner.username === 'alice' ? bob : alice;
+
+    const winnerFile = await winnerAgent.agent.get(`/api/prizes/${prizeId}/file`);
+    assert.equal(winnerFile.status, 200);
+    assert.equal(winnerFile.body.toString('utf8'), 'winner content');
+    assert.match(winnerFile.headers['content-disposition'], /^attachment/);
+    assert.equal(winnerFile.headers['x-content-type-options'], 'nosniff');
+
+    const inlineFile = await winnerAgent.agent.get(`/api/prizes/${prizeId}/file?inline=1`);
+    assert.equal(inlineFile.status, 200);
+    assert.match(inlineFile.headers['content-disposition'], /^inline/);
+    assert.match(inlineFile.headers['content-type'], /^text\/plain/);
+
+    const loserFile = await loserAgent.agent.get(`/api/prizes/${prizeId}/file`);
+    assert.equal(loserFile.status, 403);
+
+    const anonFile = await request(ctx.app).get(`/api/prizes/${prizeId}/file`);
+    assert.equal(anonFile.status, 401);
+
+    const adminFile = await admin.agent.get(`/api/prizes/${prizeId}/file`);
+    assert.equal(adminFile.status, 200);
+
+    const winnerWins = await winnerAgent.agent.get('/api/me/wins');
+    assert.equal(winnerWins.body.items.length, 1);
+    assert.equal(winnerWins.body.items[0].prizeId, prizeId);
+    assert.equal(winnerWins.body.items[0].downloadUrl, `/api/prizes/${prizeId}/file`);
+
+    const loserWins = await loserAgent.agent.get('/api/me/wins');
+    assert.equal(loserWins.body.items.length, 0);
+
+    // Joining after the draw is rejected.
+    const lateJoin = await loserAgent.agent
+      .post(`/api/lotteries/${id}/join`)
+      .set('X-CSRF-Token', loserAgent.csrf);
+    assert.equal(lateJoin.status, 409);
+
+    // Published/drawn lotteries cannot be edited, cancelled or deleted.
+    const edit = await admin.agent
+      .patch(`/api/admin/lotteries/${id}`)
+      .set('X-CSRF-Token', admin.csrf)
+      .send({ title: '改名' });
+    assert.equal(edit.status, 409);
+    const cancel = await admin.agent
+      .post(`/api/admin/lotteries/${id}/cancel`)
+      .set('X-CSRF-Token', admin.csrf);
+    assert.equal(cancel.status, 409);
+    const del = await admin.agent
+      .delete(`/api/admin/lotteries/${id}`)
+      .set('X-CSRF-Token', admin.csrf);
+    assert.equal(del.status, 409);
+
+    // A lottery with no entries cannot be drawn.
+    const emptyDraft = await createDraft(admin.agent, admin.csrf, {
+      title: '无人抽奖',
+      startAt: now - 1000,
+      endAt: now + 60_000,
+    });
+    const emptyId = emptyDraft.body.lottery.id;
+    await addPrize(admin.agent, admin.csrf, emptyId);
+    await publish(admin.agent, admin.csrf, emptyId);
+    const emptyDraw = await draw(admin.agent, admin.csrf, emptyId, { force: true });
+    assert.equal(emptyDraw.status, 409);
+    assert.equal(emptyDraw.body.error.code, 'no_entries');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('draft and cancelled lotteries can be deleted and their files removed', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const draftId = draft.body.lottery.id;
+    const prize = await addPrize(admin.agent, admin.csrf, draftId);
+    const row = ctx.db.prepare('SELECT * FROM prizes WHERE id = ?').get(prize.body.prize.id);
+    const filePath = path.join(ctx.config.uploadDir, row.file_key);
+    assert.equal(fs.existsSync(filePath), true);
+
+    const deleted = await admin.agent
+      .delete(`/api/admin/lotteries/${draftId}`)
+      .set('X-CSRF-Token', admin.csrf);
+    assert.equal(deleted.status, 200);
+    assert.equal(fs.existsSync(filePath), false);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM lotteries WHERE id = ?').get(draftId).n, 0);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM prizes WHERE lottery_id = ?').get(draftId).n, 0);
+
+    const pub = await createDraft(admin.agent, admin.csrf, { title: '取消测试' });
+    const pubId = pub.body.lottery.id;
+    await addPrize(admin.agent, admin.csrf, pubId);
+    await publish(admin.agent, admin.csrf, pubId);
+
+    const cancel = await admin.agent
+      .post(`/api/admin/lotteries/${pubId}/cancel`)
+      .set('X-CSRF-Token', admin.csrf);
+    assert.equal(cancel.status, 200);
+    assert.equal(cancel.body.lottery.status, 'cancelled');
+
+    const publicDetail = await request(ctx.app).get(`/api/lotteries/${pubId}`);
+    assert.equal(publicDetail.status, 404);
+
+    const del = await admin.agent
+      .delete(`/api/admin/lotteries/${pubId}`)
+      .set('X-CSRF-Token', admin.csrf);
+    assert.equal(del.status, 200);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('admin can inspect participants, users and audit logs and export CSV', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const alice = await authed(ctx.app, 'nap_alice');
+    const bob = await authed(ctx.app, 'nap_bob');
+
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const id = draft.body.lottery.id;
+    const prize = await addPrize(admin.agent, admin.csrf, id, { quantity: 1, name: 'CSV 奖品' });
+    await publish(admin.agent, admin.csrf, id);
+    await alice.agent.post(`/api/lotteries/${id}/join`).set('X-CSRF-Token', alice.csrf);
+    await bob.agent.post(`/api/lotteries/${id}/join`).set('X-CSRF-Token', bob.csrf);
+    const drawn = await draw(admin.agent, admin.csrf, id, { force: true });
+    assert.equal(drawn.status, 200);
+
+    const page1 = await admin.agent.get(`/api/admin/lotteries/${id}/participants?page=1&pageSize=1`);
+    assert.equal(page1.status, 200);
+    assert.equal(page1.body.total, 2);
+    assert.equal(page1.body.items.length, 1);
+    assert.match(page1.body.items[0].email, /@example\.com$/);
+
+    const page2 = await admin.agent.get(`/api/admin/lotteries/${id}/participants?page=2&pageSize=1`);
+    assert.equal(page2.body.items.length, 1);
+    assert.notEqual(page2.body.items[0].entryId, page1.body.items[0].entryId);
+    const participants = [...page1.body.items, ...page2.body.items];
+    assert.equal(participants.filter((item) => item.winner).length, 1);
+    assert.equal(participants.filter((item) => !item.winner).length, 1);
+
+    const search = await admin.agent.get(
+      `/api/admin/lotteries/${id}/participants?q=${encodeURIComponent('alice@example.com')}`,
+    );
+    assert.equal(search.body.total, 1);
+    assert.equal(search.body.items[0].username, 'alice');
+
+    const users = await admin.agent.get('/api/admin/users?q=alice');
+    assert.equal(users.status, 200);
+    assert.equal(users.body.total, 1);
+    assert.equal(users.body.items[0].username, 'alice');
+    assert.equal(users.body.items[0].entryCount, 1);
+    assert.equal(
+      users.body.items[0].winCount,
+      drawn.body.winners[0].username === 'alice' ? 1 : 0,
+    );
+
+    const audit = await admin.agent.get('/api/admin/audit?page=1&pageSize=100');
+    assert.equal(audit.status, 200);
+    const actions = new Set(audit.body.items.map((item) => item.action));
+    for (const action of ['auth.login', 'lottery.create', 'prize.create', 'lottery.publish', 'lottery.draw']) {
+      assert.equal(actions.has(action), true, `missing audit action ${action}`);
+    }
+
+    const stats = await admin.agent.get('/api/admin/stats');
+    assert.equal(stats.status, 200);
+    assert.equal(stats.body.users, 3);
+    assert.equal(stats.body.lotteries, 1);
+    assert.equal(stats.body.entries, 2);
+    assert.equal(stats.body.winners, 1);
+
+    const participantsCsv = await admin.agent.get(
+      `/api/admin/lotteries/${id}/export?type=participants`,
+    );
+    assert.equal(participantsCsv.status, 200);
+    assert.match(participantsCsv.headers['content-type'], /text\/csv/);
+    assert.equal(participantsCsv.text.charCodeAt(0), 0xfeff);
+    assert.match(participantsCsv.text, /用户名,邮箱/);
+    assert.match(participantsCsv.text, /alice@example\.com/);
+    assert.match(participantsCsv.text, /bob@example\.com/);
+
+    const winnersCsv = await admin.agent.get(`/api/admin/lotteries/${id}/export?type=winners`);
+    assert.equal(winnersCsv.status, 200);
+    assert.match(winnersCsv.text, /奖品,序号/);
+    assert.match(winnersCsv.text, /CSV 奖品/);
+
+    const nonAdmin = await alice.agent.get(`/api/admin/lotteries/${id}/export?type=participants`);
+    assert.equal(nonAdmin.status, 403);
+
+    const adminDetail = await admin.agent.get(`/api/admin/lotteries/${id}`);
+    assert.equal(adminDetail.status, 200);
+    assert.equal(adminDetail.body.prizes[0].id, prize.body.prize.id);
+    assert.equal(adminDetail.body.winners[0].email.includes('@example.com'), true);
+    assert.equal(verifyProof(adminDetail.body.proof).ok, true);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('upload security: filenames are sanitized and empty/oversized files are rejected', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const id = draft.body.lottery.id;
+
+    const traversal = await addPrize(admin.agent, admin.csrf, id, {
+      filename: '../../evil.txt',
+      file: 'evil',
+    });
+    assert.equal(traversal.status, 201);
+    assert.equal(traversal.body.prize.fileName, 'evil.txt');
+    assert.equal(traversal.body.prize.fileName.includes('/'), false);
+
+    const row = ctx.db.prepare('SELECT * FROM prizes WHERE id = ?').get(traversal.body.prize.id);
+    assert.match(row.file_key, /^[0-9a-f-]{36}$/);
+    assert.equal(fs.existsSync(path.join(ctx.config.uploadDir, row.file_key)), true);
+    assert.equal(fs.existsSync(path.join(ctx.config.dataDir, 'evil.txt')), false);
+
+    const empty = await addPrize(admin.agent, admin.csrf, id, {
+      filename: 'empty.txt',
+      file: Buffer.alloc(0),
+    });
+    assert.equal(empty.status, 400);
+    assert.equal(empty.body.error.code, 'empty_file');
+
+    const tinyCtx = makeTestContext({ config: { maxUploadBytes: 10 } });
+    try {
+      const tinyAdmin = await authed(tinyCtx.app, 'nap_admin');
+      const tinyDraft = await createDraft(tinyAdmin.agent, tinyAdmin.csrf);
+      const tooBig = await addPrize(tinyAdmin.agent, tinyAdmin.csrf, tinyDraft.body.lottery.id, {
+        file: 'more than ten bytes',
+        filename: 'big.txt',
+      });
+      assert.equal(tooBig.status, 413);
+      assert.equal(tooBig.body.error.code, 'file_too_large');
+    } finally {
+      tinyCtx.cleanup();
+    }
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('binary prize files are forced to download and inline preview stays sandboxed', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const alice = await authed(ctx.app, 'nap_alice');
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const id = draft.body.lottery.id;
+    const prize = await addPrize(admin.agent, admin.csrf, id, {
+      file: Buffer.from([0, 1, 2, 3, 4, 5]),
+      filename: 'data.bin',
+      contentType: 'application/octet-stream',
+    });
+    await publish(admin.agent, admin.csrf, id);
+    await alice.agent.post(`/api/lotteries/${id}/join`).set('X-CSRF-Token', alice.csrf);
+    await draw(admin.agent, admin.csrf, id, { force: true });
+
+    const download = await alice.agent.get(`/api/prizes/${prize.body.prize.id}/file?inline=1`);
+    assert.equal(download.status, 200);
+    assert.match(download.headers['content-disposition'], /^attachment/);
+    assert.equal(download.headers['content-type'], 'application/octet-stream');
+    assert.match(download.headers['content-security-policy'], /sandbox/);
+    assert.equal(download.headers['cache-control'], 'private, no-store');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('CSV export neutralizes spreadsheet formula injection', async () => {
+  const map = {
+    nap_admin: { ...ADMIN },
+    nap_evil: {
+      username: '=cmd',
+      email: '+evil@example.com',
+      displayName: '@evil',
+      groupName: 'g',
+      upstreamUserId: 999,
+      role: 1,
+    },
+  };
+  const ctx = makeTestContext({ verifyKey: verifierFor(map) });
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const evil = await authed(ctx.app, 'nap_evil');
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const id = draft.body.lottery.id;
+    await addPrize(admin.agent, admin.csrf, id);
+    await publish(admin.agent, admin.csrf, id);
+    await evil.agent.post(`/api/lotteries/${id}/join`).set('X-CSRF-Token', evil.csrf);
+    await draw(admin.agent, admin.csrf, id, { force: true });
+
+    const csv = await admin.agent.get(`/api/admin/lotteries/${id}/export?type=participants`);
+    assert.equal(csv.status, 200);
+    assert.match(csv.text, /'=cmd/);
+    assert.match(csv.text, /'\+evil@example\.com/);
+    assert.match(csv.text, /'@evil/);
+  } finally {
+    ctx.cleanup();
+  }
+});
