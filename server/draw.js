@@ -77,16 +77,29 @@ export function drawWinners({ lotteryId, seed, entries, prizes }) {
 /**
  * Verify a stored proof object. Used by tests; the browser has its own WebCrypto verifier.
  */
-export function verifyProof(proof) {
+export function verifyProof(proof, expected = {}) {
   if (!proof || proof.version !== DRAW_VERSION) return { ok: false, reason: 'version' };
+  if (proof.algorithm !== DRAW_ALGORITHM) return { ok: false, reason: 'algorithm' };
+  if (expected.lotteryId !== undefined && proof.lotteryId !== expected.lotteryId) {
+    return { ok: false, reason: 'lottery' };
+  }
+  if (
+    expected.seedCommitment !== undefined &&
+    proof.seedCommitment !== expected.seedCommitment
+  ) {
+    return { ok: false, reason: 'commitment_binding' };
+  }
   if (commitmentOf(proof.seed) !== proof.seedCommitment) return { ok: false, reason: 'commitment' };
 
-  const expected = proof.entries
+  const expectedEntries = proof.entries
     .map((e) => ({ entryId: e.entryId, score: computeScore(proof.seed, proof.lotteryId, e.entryId) }))
     .sort((a, b) => (a.score < b.score ? -1 : a.score > b.score ? 1 : a.entryId - b.entryId));
-  if (expected.length !== proof.entries.length) return { ok: false, reason: 'entries' };
-  for (let i = 0; i < expected.length; i += 1) {
-    if (expected[i].entryId !== proof.entries[i].entryId || expected[i].score !== proof.entries[i].score) {
+  if (expectedEntries.length !== proof.entries.length) return { ok: false, reason: 'entries' };
+  for (let i = 0; i < expectedEntries.length; i += 1) {
+    if (
+      expectedEntries[i].entryId !== proof.entries[i].entryId ||
+      expectedEntries[i].score !== proof.entries[i].score
+    ) {
       return { ok: false, reason: 'order' };
     }
   }
@@ -96,8 +109,8 @@ export function verifyProof(proof) {
   let cursor = 0;
   for (const prize of proof.prizes) {
     const ids = [];
-    for (let i = 0; i < prize.quantity && cursor < expected.length; i += 1) {
-      ids.push(expected[cursor].entryId);
+    for (let i = 0; i < prize.quantity && cursor < expectedEntries.length; i += 1) {
+      ids.push(expectedEntries[cursor].entryId);
       cursor += 1;
     }
     for (const id of ids) {
@@ -114,5 +127,32 @@ export function verifyProof(proof) {
       return { ok: false, reason: 'allocation' };
     }
   }
+
+  if (expected.prizes) {
+    if (expected.prizes.length !== proof.prizes.length) return { ok: false, reason: 'prizes' };
+    for (let i = 0; i < proof.prizes.length; i += 1) {
+      const a = expected.prizes[i];
+      const b = proof.prizes[i];
+      if (!a || a.id !== b.prizeId || a.quantity !== b.quantity) {
+        return { ok: false, reason: 'prizes' };
+      }
+    }
+  }
+
+  if (expected.winnerEntries) {
+    const prizeIds = new Set(proof.prizes.map((prize) => prize.prizeId));
+    if (expected.winnerEntries.some((winner) => !prizeIds.has(winner.prizeId))) {
+      return { ok: false, reason: 'winners' };
+    }
+    for (const prize of proof.prizes) {
+      const ids = expected.winnerEntries
+        .filter((winner) => winner.prizeId === prize.prizeId)
+        .map((winner) => winner.entryId);
+      if (JSON.stringify(ids) !== JSON.stringify(prize.winnerEntryIds)) {
+        return { ok: false, reason: 'winners' };
+      }
+    }
+  }
+
   return { ok: true };
 }

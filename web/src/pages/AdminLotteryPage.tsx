@@ -75,18 +75,20 @@ export function AdminLotteryPage() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const loadDetail = useCallback(async () => {
+  const loadDetail = useCallback(async (syncForm = true) => {
     const data = await api<AdminLotteryDetail>(`/api/admin/lotteries/${id}`);
     setDetail(data);
-    setEditForm({
-      title: data.lottery.title,
-      description: data.lottery.description,
-      rules: data.lottery.rules,
-      startAt: toDateTimeLocal(new Date(data.lottery.startAt)),
-      endAt: toDateTimeLocal(new Date(data.lottery.endAt)),
-      maxParticipants:
-        data.lottery.maxParticipants !== null ? String(data.lottery.maxParticipants) : '',
-    });
+    if (syncForm) {
+      setEditForm({
+        title: data.lottery.title,
+        description: data.lottery.description,
+        rules: data.lottery.rules,
+        startAt: toDateTimeLocal(new Date(data.lottery.startAt)),
+        endAt: toDateTimeLocal(new Date(data.lottery.endAt)),
+        maxParticipants:
+          data.lottery.maxParticipants !== null ? String(data.lottery.maxParticipants) : '',
+      });
+    }
     return data;
   }, [id]);
 
@@ -234,7 +236,7 @@ export function AdminLotteryPage() {
 
   const drawLottery = () => {
     if (!detail) return;
-    const ended = Date.now() >= new Date(detail.lottery.endAt).getTime();
+    const ended = detail.lottery.phase === 'ended';
     setConfirm({
       title: ended ? '开奖' : '提前开奖',
       message: ended
@@ -282,7 +284,7 @@ export function AdminLotteryPage() {
       toast.success('奖品已添加');
       setPrizeForm(EMPTY_PRIZE_FORM);
       setFileInputKey((value) => value + 1);
-      await loadDetail();
+      await loadDetail(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '添加奖品失败');
     } finally {
@@ -324,7 +326,7 @@ export function AdminLotteryPage() {
       await api(`/api/admin/prizes/${prizeId}`, { method: 'PATCH', body: formData });
       toast.success('奖品已更新');
       setEditingPrizeId(null);
-      await loadDetail();
+      await loadDetail(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '更新奖品失败');
     } finally {
@@ -341,7 +343,7 @@ export function AdminLotteryPage() {
       onConfirm: async () => {
         await api(`/api/admin/prizes/${prize.id}`, { method: 'DELETE' });
         toast.success('奖品已删除');
-        await loadDetail();
+        await loadDetail(false);
       },
     });
   };
@@ -870,7 +872,16 @@ export function AdminLotteryPage() {
               />
             ) : null}
           </section>
-          <ProofPanel proof={detail.proof} seedCommitment={lottery.seedCommitment} />
+          <ProofPanel
+            proof={detail.proof}
+            seedCommitment={lottery.seedCommitment}
+            lotteryId={lottery.id}
+            prizes={detail.prizes.map((prize) => ({ id: prize.id, quantity: prize.quantity }))}
+            winnerEntries={detail.winners.map((winner) => ({
+              prizeId: winner.prizeId,
+              entryId: winner.entryId,
+            }))}
+          />
       </div>
 
       <Modal

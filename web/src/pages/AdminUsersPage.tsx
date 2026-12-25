@@ -11,12 +11,12 @@ export function AdminUsersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const fetchUsers = useCallback(async (targetPage: number, search: string) => {
     setLoading(true);
     setError(null);
     try {
       const result = await api<Paged<AdminUser>>(
-        `/api/admin/users?page=${page}&pageSize=20&q=${encodeURIComponent(query.trim())}`,
+        `/api/admin/users?page=${targetPage}&pageSize=20&q=${encodeURIComponent(search.trim())}`,
       );
       setData(result);
     } catch (err) {
@@ -24,17 +24,17 @@ export function AdminUsersPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, query]);
+  }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 250);
+    const timer = window.setTimeout(() => void fetchUsers(page, query), 250);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [page, query, fetchUsers]);
 
   const search = (event: FormEvent) => {
     event.preventDefault();
     setPage(1);
-    void load();
+    void fetchUsers(1, query);
   };
 
   return (
@@ -63,7 +63,7 @@ export function AdminUsersPage() {
       {loading ? (
         <LoadingBlock />
       ) : error ? (
-        <ErrorBlock message={error} onRetry={load} />
+        <ErrorBlock message={error} onRetry={() => void fetchUsers(page, query)} />
       ) : !data || data.items.length === 0 ? (
         <div className="panel state-block">
           <p>没有找到用户。</p>

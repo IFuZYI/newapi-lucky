@@ -14,6 +14,13 @@ export const SAFE_INLINE_MIME = new Set([
 
 const FILE_KEY_RE = /^[0-9a-f-]{36}$/;
 
+function encodeRFC5987(value) {
+  return encodeURIComponent(value).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
 export function sanitizeFilename(name) {
   let base = path.basename(String(name || 'prize'));
   base = base
@@ -69,7 +76,7 @@ export function sendPrizeFile(res, prize, config, { inline = false } = {}) {
   res.setHeader('Content-Type', canInline ? prize.file_mime : 'application/octet-stream');
   res.setHeader(
     'Content-Disposition',
-    `${canInline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(prize.file_name)}`,
+    `${canInline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeRFC5987(prize.file_name)}`,
   );
   res.setHeader('Content-Length', String(stat.size));
   res.setHeader('X-Content-Type-Options', 'nosniff');

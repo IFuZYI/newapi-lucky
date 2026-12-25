@@ -61,7 +61,13 @@ export function LotteryDetailPage() {
   if (error || !lottery) {
     return (
       <div className="container page">
-        <ErrorBlock message={error || '抽奖不存在'} onRetry={load} />
+        <ErrorBlock
+          message={error || '抽奖不存在'}
+          onRetry={() => {
+            setLoading(true);
+            void load();
+          }}
+        />
         <p className="center">
           <Link className="text-link" to="/">
             返回首页
@@ -257,7 +263,18 @@ export function LotteryDetailPage() {
             </section>
           ) : null}
 
-          <ProofPanel proof={lottery.proof} seedCommitment={lottery.seedCommitment} />
+          <ProofPanel
+            proof={lottery.proof}
+            seedCommitment={lottery.seedCommitment}
+            lotteryId={lottery.id}
+            prizes={lottery.prizes.map((prize) => ({ id: prize.id, quantity: prize.quantity }))}
+            winnerEntries={lottery.winners.flatMap((group) =>
+              group.winners.map((winner) => ({
+                prizeId: group.prizeId,
+                entryId: winner.entryId,
+              })),
+            )}
+          />
         </div>
 
         <aside className="detail-side">

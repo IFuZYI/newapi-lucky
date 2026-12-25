@@ -26,6 +26,7 @@ export interface Prize {
 }
 
 export interface WinnerPerson {
+  entryId: number;
   username: string;
   displayName: string;
   rank: number;

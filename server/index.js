@@ -1,12 +1,14 @@
 import fs from 'node:fs';
-import { loadConfig } from './config.js';
+import path from 'node:path';
+import { loadConfig, PROJECT_ROOT } from './config.js';
 import { openDb } from './db.js';
 import { createApp } from './app.js';
 
 process.umask(0o077);
 
-if (fs.existsSync('.env')) {
-  process.loadEnvFile('.env');
+const envFile = path.join(PROJECT_ROOT, '.env');
+if (fs.existsSync(envFile)) {
+  process.loadEnvFile(envFile);
 }
 
 const config = loadConfig();

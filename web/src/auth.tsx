@@ -61,12 +61,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    try {
-      await api('/api/auth/logout', { method: 'POST' });
-    } finally {
-      setCsrfToken(null);
-      setUser(null);
-    }
+    await api('/api/auth/logout', { method: 'POST' });
+    setCsrfToken(null);
+    setUser(null);
   }, []);
 
   const value = useMemo(

@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function splitList(value) {
   return String(value || '')
@@ -12,6 +15,11 @@ function splitList(value) {
 function readOrCreateSessionSecret(dataDir) {
   const secretFile = path.join(dataDir, '.session-secret');
   if (fs.existsSync(secretFile)) {
+    try {
+      fs.chmodSync(secretFile, 0o600);
+    } catch {
+      // Best-effort permission tightening.
+    }
     const existing = fs.readFileSync(secretFile, 'utf8').trim();
     if (existing) return existing;
   }
@@ -35,8 +43,22 @@ function validateNewApiBaseUrl(value) {
   return base;
 }
 
+function parseNumericEnv(name, raw, { fallback, min, max, integer = false }) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const value = Number(raw);
+  const valid =
+    Number.isFinite(value) &&
+    value >= min &&
+    value <= max &&
+    (!integer || Number.isInteger(value));
+  if (!valid) {
+    throw new Error(`${name} 必须是 ${min} 到 ${max} 之间的${integer ? '整数' : '数字'}`);
+  }
+  return value;
+}
+
 export function loadConfig(env = process.env) {
-  const dataDir = path.resolve(env.DATA_DIR || 'data');
+  const dataDir = path.resolve(env.DATA_DIR || path.join(PROJECT_ROOT, 'data'));
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
   const uploadDir = path.join(dataDir, 'uploads', 'prizes');
@@ -54,26 +76,48 @@ export function loadConfig(env = process.env) {
     throw new Error('SESSION_SECRET 至少需要 32 个字符');
   }
 
+  const port = parseNumericEnv('PORT', env.PORT, {
+    fallback: 8787,
+    min: 1,
+    max: 65535,
+    integer: true,
+  });
+  const sessionTtlDays = parseNumericEnv('SESSION_TTL_DAYS', env.SESSION_TTL_DAYS, {
+    fallback: 7,
+    min: 1,
+    max: 3650,
+  });
+  const maxUploadMb = parseNumericEnv('MAX_UPLOAD_MB', env.MAX_UPLOAD_MB, {
+    fallback: 50,
+    min: 0.1,
+    max: 2048,
+  });
+  const loginRateLimitMax = parseNumericEnv(
+    'LOGIN_RATE_LIMIT_MAX',
+    env.LOGIN_RATE_LIMIT_MAX,
+    { fallback: 10, min: 1, max: 1_000_000, integer: true },
+  );
+
   return {
-    port: Number(env.PORT || 8787),
+    port,
     host: env.HOST || '0.0.0.0',
     newapiBaseUrl: validateNewApiBaseUrl(env.NEWAPI_BASE_URL || 'https://api.catcat.top'),
     dataDir,
     uploadDir,
     dbPath: path.join(dataDir, 'catcat.db'),
     sessionSecret: envSecret || readOrCreateSessionSecret(dataDir),
-    sessionTtlMs: Number(env.SESSION_TTL_DAYS || 7) * 24 * 60 * 60 * 1000,
+    sessionTtlMs: sessionTtlDays * 24 * 60 * 60 * 1000,
     adminUsernames: splitList(env.ADMIN_USERNAMES),
     adminEmails: splitList(env.ADMIN_EMAILS).map((email) => email.toLowerCase()),
-    maxUploadBytes: Number(env.MAX_UPLOAD_MB || 50) * 1024 * 1024,
+    maxUploadBytes: Math.floor(maxUploadMb * 1024 * 1024),
     maxPrizesPerLottery: 20,
     cookieName: 'catcat_session',
     cookieSecure: env.COOKIE_SECURE === 'true',
     trustProxy: env.TRUST_PROXY === 'true' || env.TRUST_PROXY === '1',
     loginRateLimit: {
       windowMs: 5 * 60 * 1000,
-      max: Number(env.LOGIN_RATE_LIMIT_MAX || 10),
+      max: loginRateLimitMax,
     },
-    webDist: path.resolve('web', 'dist'),
+    webDist: path.join(PROJECT_ROOT, 'web', 'dist'),
   };
 }

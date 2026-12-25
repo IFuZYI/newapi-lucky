@@ -6,6 +6,7 @@ import { LoginPage } from './pages/LoginPage';
 import { LotteryDetailPage } from './pages/LotteryDetailPage';
 import { MePage } from './pages/MePage';
 import { AdminHomePage } from './pages/AdminHomePage';
+import { AdminLotteriesPage } from './pages/AdminLotteriesPage';
 import { AdminNewLotteryPage } from './pages/AdminNewLotteryPage';
 import { AdminLotteryPage } from './pages/AdminLotteryPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
@@ -40,6 +41,14 @@ export default function App() {
           element={
             <RequireAdmin>
               <AdminNewLotteryPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="admin/lotteries"
+          element={
+            <RequireAdmin>
+              <AdminLotteriesPage />
             </RequireAdmin>
           }
         />

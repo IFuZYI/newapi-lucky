@@ -26,10 +26,16 @@ function parseOrThrow(schema, data) {
   return result.data;
 }
 
+const MIN_TIMESTAMP = Date.UTC(2000, 0, 1);
+const MAX_TIMESTAMP = Date.UTC(2100, 0, 1);
+
 const dateValue = z
   .union([z.number(), z.string()])
   .transform((value) => (typeof value === 'number' ? value : Date.parse(value)))
-  .refine((value) => Number.isFinite(value), '时间格式无效');
+  .refine(
+    (value) => Number.isFinite(value) && value >= MIN_TIMESTAMP && value <= MAX_TIMESTAMP,
+    '时间格式无效或超出范围',
+  );
 
 const createLotterySchema = z.object({
   title: z.string().trim().min(1, '请输入抽奖标题').max(120, '标题不能超过 120 个字符'),
@@ -825,6 +831,15 @@ export function createAdminRouter({ db, config }) {
         );
       }
 
+      writeAudit(db, {
+        actorUserId: req.user.id,
+        action: 'lottery.export',
+        targetType: 'lottery',
+        targetId: id,
+        detail: { type },
+        ip: clientIp(req),
+        now: req.now,
+      });
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader(
         'Content-Disposition',

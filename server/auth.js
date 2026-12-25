@@ -43,6 +43,9 @@ export async function verifyNewApiKey(key, baseUrl, fetchImpl = fetch) {
   }
 
   if (!response.ok) {
+    if (response.status >= 500 || response.status === 429) {
+      throw new AppError(502, 'upstream_unavailable', 'New API 服务暂时不可用，请稍后重试');
+    }
     throw new AppError(401, 'invalid_token', '访问令牌无效或已过期');
   }
 
@@ -73,7 +76,12 @@ export async function verifyNewApiKey(key, baseUrl, fetchImpl = fetch) {
     email,
     displayName: String(data.display_name || username),
     groupName: String(data.group || ''),
-    upstreamUserId: Number.isFinite(Number(data.id)) ? Number(data.id) : null,
+    upstreamUserId:
+      data.id === null || data.id === undefined || data.id === ''
+        ? null
+        : Number.isFinite(Number(data.id))
+          ? Number(data.id)
+          : null,
     role: Number.isFinite(Number(data.role)) ? Number(data.role) : 0,
   };
 }
@@ -230,6 +238,14 @@ export function createRateLimiter({ windowMs, max, clock = () => Date.now() }) {
           const recent = times.filter((time) => now - time < windowMs);
           if (recent.length === 0) hits.delete(mapKey);
           else hits.set(mapKey, recent);
+        }
+      }
+      if (hits.size > 5000) {
+        let excess = hits.size - 5000;
+        for (const mapKey of hits.keys()) {
+          hits.delete(mapKey);
+          excess -= 1;
+          if (excess <= 0) break;
         }
       }
       const recent = (hits.get(key) || []).filter((time) => now - time < windowMs);

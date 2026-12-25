@@ -6,6 +6,9 @@ import {
   commitmentOf,
   computeScore,
   drawWinners,
+  verifyProof,
+  DRAW_VERSION,
+  DRAW_ALGORITHM,
 } from '../server/draw.js';
 
 test('createSeed returns 32 random bytes as hex and commitments are sha256 of the bytes', () => {
@@ -95,4 +98,99 @@ test('drawWinners handles zero entries and does not mutate its inputs', () => {
   const empty = drawWinners({ lotteryId: 1, seed, entries: [], prizes: [{ id: 2, quantity: 3 }] });
   assert.deepEqual(empty.winners, []);
   assert.deepEqual(empty.allocations, [{ prizeId: 2, quantity: 3, winnerEntryIds: [], unfilled: 3 }]);
+});
+
+function buildProof({
+  lotteryId = 3,
+  seed = 'ab'.repeat(32),
+  entries = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }],
+  prizes = [
+    { id: 10, quantity: 2 },
+    { id: 11, quantity: 2 },
+  ],
+} = {}) {
+  const result = drawWinners({ lotteryId, seed, entries, prizes });
+  const proof = {
+    version: DRAW_VERSION,
+    algorithm: DRAW_ALGORITHM,
+    seed,
+    seedCommitment: commitmentOf(seed),
+    lotteryId,
+    drawnAt: 1_700_000_000_000,
+    entries: result.entries,
+    prizes: result.allocations.map((allocation) => ({
+      prizeId: allocation.prizeId,
+      quantity: allocation.quantity,
+      winnerEntryIds: allocation.winnerEntryIds,
+    })),
+  };
+  const context = {
+    lotteryId,
+    seedCommitment: proof.seedCommitment,
+    prizes: prizes.map((prize) => ({ id: prize.id, quantity: prize.quantity })),
+    winnerEntries: result.winners.map((winner) => ({
+      prizeId: winner.prizeId,
+      entryId: winner.entryId,
+    })),
+  };
+  return { proof, context };
+}
+
+test('verifyProof accepts a proof bound to the lottery, commitment, prizes and winners', () => {
+  const { proof, context } = buildProof();
+  assert.deepEqual(verifyProof(proof, context), { ok: true });
+});
+
+test('verifyProof rejects tampered seed, commitment, order, allocation and algorithm', () => {
+  const { proof } = buildProof();
+
+  const tamperedSeed = structuredClone(proof);
+  tamperedSeed.seed = `${tamperedSeed.seed[0] === '0' ? '1' : '0'}${tamperedSeed.seed.slice(1)}`;
+  assert.equal(verifyProof(tamperedSeed).reason, 'commitment');
+
+  const tamperedCommitment = structuredClone(proof);
+  tamperedCommitment.seedCommitment = '0'.repeat(64);
+  assert.equal(verifyProof(tamperedCommitment).reason, 'commitment');
+
+  const tamperedOrder = structuredClone(proof);
+  [tamperedOrder.entries[0], tamperedOrder.entries[1]] = [
+    tamperedOrder.entries[1],
+    tamperedOrder.entries[0],
+  ];
+  assert.equal(verifyProof(tamperedOrder).reason, 'order');
+
+  const tamperedAllocation = structuredClone(proof);
+  tamperedAllocation.prizes[0].winnerEntryIds.reverse();
+  assert.equal(verifyProof(tamperedAllocation).reason, 'allocation');
+
+  const tamperedAlgorithm = structuredClone(proof);
+  tamperedAlgorithm.algorithm = 'SHA1';
+  assert.equal(verifyProof(tamperedAlgorithm).reason, 'algorithm');
+});
+
+test('verifyProof rejects proofs that do not match the lottery, commitment, prizes or winners', () => {
+  const { proof, context } = buildProof();
+  assert.equal(verifyProof(proof, { ...context, lotteryId: 99 }).reason, 'lottery');
+  assert.equal(
+    verifyProof(proof, { ...context, seedCommitment: 'f'.repeat(64) }).reason,
+    'commitment_binding',
+  );
+  assert.equal(
+    verifyProof(proof, {
+      ...context,
+      prizes: [
+        { id: 10, quantity: 1 },
+        { id: 11, quantity: 2 },
+      ],
+    }).reason,
+    'prizes',
+  );
+  assert.equal(
+    verifyProof(proof, { ...context, winnerEntries: context.winnerEntries.slice(1) }).reason,
+    'winners',
+  );
+
+  const swapped = structuredClone(context.winnerEntries);
+  [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+  assert.equal(verifyProof(proof, { ...context, winnerEntries: swapped }).reason, 'winners');
 });

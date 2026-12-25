@@ -1,14 +1,20 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
 import { CatMark } from './CatMark';
 
 export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/');
+    try {
+      await logout();
+      navigate('/');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '退出失败，请重试');
+    }
   };
 
   return (

@@ -1,5 +1,8 @@
 export function iso(ms) {
-  return ms === null || ms === undefined ? null : new Date(ms).toISOString();
+  if (ms === null || ms === undefined) return null;
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
 }
 
 export function computePhase(lottery, now) {

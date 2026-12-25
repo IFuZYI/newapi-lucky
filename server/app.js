@@ -5,7 +5,7 @@ import { AppError } from './errors.js';
 import { createAuthMiddleware, createRateLimiter, verifyNewApiKey } from './auth.js';
 import { createApiRouter } from './routes/index.js';
 
-function securityHeaders(_req, res, next) {
+function securityHeaders(req, res, next) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
@@ -20,6 +20,9 @@ function securityHeaders(_req, res, next) {
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
   );
+  if (req.path === '/api' || req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
   next();
 }
 
@@ -64,17 +67,13 @@ export function createApp({ config, db, verifyKey, clock = () => Date.now(), fet
     req.now = clock();
     next();
   });
-  app.use(express.json({ limit: '1mb' }));
   app.use(securityHeaders);
+  app.use(express.json({ limit: '1mb' }));
   app.use(createAuthMiddleware({ db, config, clock }));
 
   const verify = verifyKey ?? ((key) => verifyNewApiKey(key, config.newapiBaseUrl, fetchImpl));
   const loginLimiter = createRateLimiter({ ...config.loginRateLimit, clock });
 
-  app.use('/api', (_req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
-    next();
-  });
   app.use('/api', createApiRouter({ config, db, verifyKey: verify, clock, loginLimiter }));
 
   app.use('/api', (_req, _res, next) => next(new AppError(404, 'not_found', '接口不存在')));

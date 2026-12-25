@@ -5,7 +5,7 @@
   "type": "module",
   "description": "CATCAT 抽奖 — New API access-token login raffle system",
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "install:web": "pnpm --dir web install",

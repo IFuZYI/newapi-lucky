@@ -836,6 +836,21 @@ textarea:focus-visible {
   background: #fff;
 }
 
+.select {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+}
+
+.select:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+  border-color: var(--blue);
+}
+
 .field input:focus,
 .field textarea:focus,
 .search-form input:focus {

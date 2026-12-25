@@ -9,7 +9,12 @@ export function createApiRouter(deps) {
   const router = Router();
 
   router.get('/health', (_req, res) => {
-    res.json({ ok: true, name: 'catcat-lottery', time: new Date().toISOString() });
+    res.json({
+      ok: true,
+      name: 'catcat-lottery',
+      time: new Date().toISOString(),
+      newapiBaseUrl: deps.config.newapiBaseUrl,
+    });
   });
 
   router.use('/auth', createAuthRouter(deps));

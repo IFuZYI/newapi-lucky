@@ -8,6 +8,7 @@ import { ErrorBlock, LoadingBlock } from '../components/States';
 export function AdminHomePage() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [lotteries, setLotteries] = useState<AdminLotterySummary[]>([]);
+  const [lotteryTotal, setLotteryTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,10 +18,11 @@ export function AdminHomePage() {
     try {
       const [statsData, listData] = await Promise.all([
         api<AdminStats>('/api/admin/stats'),
-        api<{ items: AdminLotterySummary[] }>('/api/admin/lotteries?pageSize=10'),
+        api<{ items: AdminLotterySummary[]; total: number }>('/api/admin/lotteries?pageSize=10'),
       ]);
       setStats(statsData);
       setLotteries(listData.items);
+      setLotteryTotal(listData.total);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载管理数据失败');
     } finally {
@@ -58,6 +60,9 @@ export function AdminHomePage() {
           <Link className="btn btn--primary" to="/admin/lotteries/new">
             创建抽奖
           </Link>
+          <Link className="btn btn--ghost" to="/admin/lotteries">
+            抽奖列表
+          </Link>
           <Link className="btn btn--ghost" to="/admin/users">
             用户
           </Link>
@@ -93,7 +98,12 @@ export function AdminHomePage() {
       <section className="panel">
         <div className="section-head">
           <h2>最近的抽奖</h2>
-          <span className="muted">共 {lotteries.length} 场</span>
+          <span className="muted">
+            共 {lotteryTotal} 场 ·{' '}
+            <Link className="text-link" to="/admin/lotteries">
+              查看全部
+            </Link>
+          </span>
         </div>
         {lotteries.length === 0 ? (
           <p className="muted">还没有抽奖，点击「创建抽奖」开始第一场。</p>

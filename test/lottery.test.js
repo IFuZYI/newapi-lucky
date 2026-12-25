@@ -6,6 +6,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { makeTestContext, authed, verifierFor, ADMIN } from './helpers.js';
 import { verifyProof } from '../server/draw.js';
+import { iso } from '../server/views.js';
 
 async function createDraft(agent, csrf, overrides = {}) {
   const now = Date.now();
@@ -363,6 +364,28 @@ test('draw requires force before the end, is deterministic, verifiable and idemp
     assert.equal(detail.body.winners.length, 1);
     assert.equal(detail.body.winners[0].winners.length, 1);
     assert.equal(JSON.stringify(detail.body).includes('@example.com'), false);
+    assert.equal(typeof detail.body.winners[0].winners[0].entryId, 'number');
+
+    const publicContext = {
+      lotteryId: detail.body.id,
+      seedCommitment: detail.body.seedCommitment,
+      prizes: detail.body.prizes.map((item) => ({ id: item.id, quantity: item.quantity })),
+      winnerEntries: detail.body.winners.flatMap((group) =>
+        group.winners.map((item) => ({ prizeId: group.prizeId, entryId: item.entryId })),
+      ),
+    };
+    assert.equal(verifyProof(detail.body.proof, publicContext).ok, true);
+    assert.equal(
+      verifyProof(detail.body.proof, { ...publicContext, lotteryId: detail.body.id + 1 }).ok,
+      false,
+    );
+    assert.equal(
+      verifyProof(detail.body.proof, {
+        ...publicContext,
+        winnerEntries: [],
+      }).ok,
+      false,
+    );
 
     // Winner/loser access to the prize file.
     const winnerAgent = winner.username === 'alice' ? alice : bob;
@@ -551,6 +574,12 @@ test('admin can inspect participants, users and audit logs and export CSV', asyn
     assert.match(winnersCsv.text, /奖品,序号/);
     assert.match(winnersCsv.text, /CSV 奖品/);
 
+    const auditAfterExport = await admin.agent.get('/api/admin/audit?page=1&pageSize=100');
+    assert.equal(
+      auditAfterExport.body.items.some((item) => item.action === 'lottery.export'),
+      true,
+    );
+
     const nonAdmin = await alice.agent.get(`/api/admin/lotteries/${id}/export?type=participants`);
     assert.equal(nonAdmin.status, 403);
 
@@ -558,7 +587,18 @@ test('admin can inspect participants, users and audit logs and export CSV', asyn
     assert.equal(adminDetail.status, 200);
     assert.equal(adminDetail.body.prizes[0].id, prize.body.prize.id);
     assert.equal(adminDetail.body.winners[0].email.includes('@example.com'), true);
-    assert.equal(verifyProof(adminDetail.body.proof).ok, true);
+    assert.equal(
+      verifyProof(adminDetail.body.proof, {
+        lotteryId: adminDetail.body.lottery.id,
+        seedCommitment: adminDetail.body.lottery.seedCommitment,
+        prizes: adminDetail.body.prizes.map((item) => ({ id: item.id, quantity: item.quantity })),
+        winnerEntries: adminDetail.body.winners.map((item) => ({
+          prizeId: item.prizeId,
+          entryId: item.entryId,
+        })),
+      }).ok,
+      true,
+    );
   } finally {
     ctx.cleanup();
   }
@@ -664,6 +704,194 @@ test('CSV export neutralizes spreadsheet formula injection', async () => {
     assert.match(csv.text, /'=cmd/);
     assert.match(csv.text, /'\+evil@example\.com/);
     assert.match(csv.text, /'@evil/);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('extreme/invalid timestamps are rejected before persistence and iso() is safe', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const bad = await createDraft(admin.agent, admin.csrf, {
+      startAt: 1e20,
+      endAt: 1e20 + 1000,
+    });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'validation_error');
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM lotteries').get().n, 0);
+
+    const list = await admin.agent.get('/api/admin/lotteries');
+    assert.equal(list.status, 200);
+    assert.equal(list.body.total, 0);
+    assert.equal(iso(1e20), null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('admin lottery list supports pagination, status filtering and search', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const now = Date.now();
+    for (const title of ['Alpha', 'Beta', 'Gamma']) {
+      const res = await createDraft(admin.agent, admin.csrf, {
+        title,
+        startAt: now - 1000,
+        endAt: now + 60_000,
+      });
+      assert.equal(res.status, 201);
+    }
+
+    const page = await admin.agent.get('/api/admin/lotteries?page=1&pageSize=2');
+    assert.equal(page.status, 200);
+    assert.equal(page.body.total, 3);
+    assert.equal(page.body.items.length, 2);
+    assert.equal(page.body.page, 1);
+    assert.equal(page.body.pageSize, 2);
+
+    const second = await admin.agent.get('/api/admin/lotteries?page=2&pageSize=2');
+    assert.equal(second.body.items.length, 1);
+
+    const filtered = await admin.agent.get('/api/admin/lotteries?status=draft&q=Alpha');
+    assert.equal(filtered.body.total, 1);
+    assert.equal(filtered.body.items[0].title, 'Alpha');
+
+    const none = await admin.agent.get('/api/admin/lotteries?status=drawn');
+    assert.equal(none.body.total, 0);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('draft lottery metadata can be edited; published lotteries are locked', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const now = Date.now();
+    const draft = await createDraft(admin.agent, admin.csrf, {
+      startAt: now - 1000,
+      endAt: now + 60_000,
+    });
+    const id = draft.body.lottery.id;
+
+    const patch = await admin.agent
+      .patch(`/api/admin/lotteries/${id}`)
+      .set('X-CSRF-Token', admin.csrf)
+      .send({
+        title: '改名抽奖',
+        description: '新描述',
+        rules: '新规则',
+        maxParticipants: 5,
+        startAt: now - 2000,
+        endAt: now + 120_000,
+      });
+    assert.equal(patch.status, 200, JSON.stringify(patch.body));
+    assert.equal(patch.body.lottery.title, '改名抽奖');
+    assert.equal(patch.body.lottery.description, '新描述');
+    assert.equal(patch.body.lottery.rules, '新规则');
+    assert.equal(patch.body.lottery.maxParticipants, 5);
+    assert.equal(patch.body.lottery.endAt, new Date(now + 120_000).toISOString());
+
+    const bad = await admin.agent
+      .patch(`/api/admin/lotteries/${id}`)
+      .set('X-CSRF-Token', admin.csrf)
+      .send({ startAt: 1e20, endAt: 1e20 + 1 });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'validation_error');
+
+    await addPrize(admin.agent, admin.csrf, id);
+    await publish(admin.agent, admin.csrf, id);
+    const locked = await admin.agent
+      .patch(`/api/admin/lotteries/${id}`)
+      .set('X-CSRF-Token', admin.csrf)
+      .send({ title: '不能改' });
+    assert.equal(locked.status, 409);
+    assert.equal(locked.body.error.code, 'invalid_state');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('prizes can be edited, replaced and deleted only while draft', async () => {
+  const ctx = makeTestContext();
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const id = draft.body.lottery.id;
+
+    const created = await addPrize(admin.agent, admin.csrf, id, {
+      name: '旧奖品',
+      quantity: 1,
+      file: 'old content',
+      filename: 'old.txt',
+    });
+    const prizeId = created.body.prize.id;
+    let row = ctx.db.prepare('SELECT * FROM prizes WHERE id = ?').get(prizeId);
+    const oldPath = path.join(ctx.config.uploadDir, row.file_key);
+    assert.equal(fs.existsSync(oldPath), true);
+
+    const jsonEdit = await admin.agent
+      .patch(`/api/admin/prizes/${prizeId}`)
+      .set('X-CSRF-Token', admin.csrf)
+      .send({ name: '新名字', quantity: 3, sortOrder: 2 });
+    assert.equal(jsonEdit.status, 200, JSON.stringify(jsonEdit.body));
+    assert.equal(jsonEdit.body.prize.name, '新名字');
+    assert.equal(jsonEdit.body.prize.quantity, 3);
+    assert.equal(jsonEdit.body.prize.sortOrder, 2);
+
+    const replace = await admin.agent
+      .patch(`/api/admin/prizes/${prizeId}`)
+      .set('X-CSRF-Token', admin.csrf)
+      .field('name', '替换后')
+      .field('quantity', '2')
+      .attach('file', Buffer.from('new content'), {
+        filename: 'new.txt',
+        contentType: 'text/plain',
+      });
+    assert.equal(replace.status, 200, JSON.stringify(replace.body));
+    assert.equal(replace.body.prize.name, '替换后');
+    assert.equal(replace.body.prize.fileName, 'new.txt');
+    row = ctx.db.prepare('SELECT * FROM prizes WHERE id = ?').get(prizeId);
+    assert.equal(fs.existsSync(oldPath), false);
+    const newPath = path.join(ctx.config.uploadDir, row.file_key);
+    assert.equal(fs.existsSync(newPath), true);
+
+    const del = await admin.agent
+      .delete(`/api/admin/prizes/${prizeId}`)
+      .set('X-CSRF-Token', admin.csrf);
+    assert.equal(del.status, 200);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM prizes WHERE id = ?').get(prizeId).n, 0);
+    assert.equal(fs.existsSync(newPath), false);
+
+    const second = await addPrize(admin.agent, admin.csrf, id);
+    await publish(admin.agent, admin.csrf, id);
+    const lockedEdit = await admin.agent
+      .patch(`/api/admin/prizes/${second.body.prize.id}`)
+      .set('X-CSRF-Token', admin.csrf)
+      .send({ name: '不能改' });
+    assert.equal(lockedEdit.status, 409);
+    const lockedDelete = await admin.agent
+      .delete(`/api/admin/prizes/${second.body.prize.id}`)
+      .set('X-CSRF-Token', admin.csrf);
+    assert.equal(lockedDelete.status, 409);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a lottery can have at most maxPrizesPerLottery prizes', async () => {
+  const ctx = makeTestContext({ config: { maxPrizesPerLottery: 2 } });
+  try {
+    const admin = await authed(ctx.app, 'nap_admin');
+    const draft = await createDraft(admin.agent, admin.csrf);
+    const id = draft.body.lottery.id;
+    assert.equal((await addPrize(admin.agent, admin.csrf, id)).status, 201);
+    assert.equal((await addPrize(admin.agent, admin.csrf, id)).status, 201);
+    const third = await addPrize(admin.agent, admin.csrf, id);
+    assert.equal(third.status, 409);
+    assert.equal(third.body.error.code, 'too_many_prizes');
   } finally {
     ctx.cleanup();
   }

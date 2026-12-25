@@ -7,7 +7,7 @@
 - 未发现可直接未授权访问、越权、SQL 注入、XSS、路径穿越或文件越权读取的高危问题。
 - `pnpm audit --prod`（根项目与 `web/`）未发现已知漏洞。
 - 本轮检查后已追加多项纵深防御加固，见下文「本轮加固清单」。
-- 自动化测试：`pnpm test` 共 34 项，全部通过。
+- 自动化测试：`pnpm test` 共 47 项，全部通过。
 
 ## 已实施的防护
 
@@ -33,7 +33,7 @@
 ### 输入、SQL 与文件
 
 - 所有 SQL 使用参数化查询；动态 SQL 片段只来自固定字符串；表名来自代码常量。
-- JSON 请求体限制 1 MB；所有输入用 zod 校验。
+- JSON 请求体限制 1 MB；JSON/表单/路径参数用 zod 或显式校验。
 - 上传文件限制 50 MB、每场最多 20 个奖品；拒绝空文件；内存接收后以随机 UUID 落盘。
 - 原始文件名仅用于展示/下载头，清洗控制字符和路径分隔符；存储路径从不使用用户输入。
 - 下载响应：`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`、`Cache-Control: private, no-store`。
@@ -72,10 +72,12 @@
 6. 公共抽奖列表最多返回 200 条。
 7. 奖品文件响应 CSP 加强为 `sandbox; default-src 'none'; frame-ancestors 'none'`。
 8. 新增安全回归测试：禁用账号、跨站登录请求、HTTPS Secure Cookie、安全响应头、弱密钥/不安全上游配置、失败登录审计不泄露令牌。
+9. 评审后修复：开奖证明绑定开奖前承诺、抽奖 ID、奖品列表与中奖名单（公开 API 增加 `entryId`）；数值型环境变量严格校验；非法/极端时间戳拒绝入库；管理后台增加全部抽奖分页/筛选/搜索；补齐奖品编辑/替换/删除、抽奖编辑、Cookie/CSRF 篡改、证明篡改与数量上限测试。
 
 ## 残余风险与部署建议
 
-- **管理员降权/禁用后的旧会话**：管理员身份在登录时快照，已登录会话在过期前（默认 7 天）仍保留管理员权限。可通过缩短 `SESSION_TTL_DAYS`、删除 `sessions` 表或重启并让用户重新登录来立即失效。
+- **管理员降权/禁用后的旧会话**：管理员身份在登录时快照，已登录会话在过期前（默认 7 天）仍保留管理员权限。要立即失效旧会话，请清空 `sessions` 表（`DELETE FROM sessions;`，不是 DROP 表）或轮换 `SESSION_SECRET` 并重启；修改 `SESSION_TTL_DAYS` 只影响新会话，重启不会让现有会话失效。
+- **开奖种子信任边界**：seed 在创建时由服务器生成并存库，拥有数据库权限的运营方可在开奖前读取 seed 并预知结果；承诺值只能防止发布后替换 seed 或篡改排序。如需更强保证，应引入外部随机信标、第三方托管 seed 或参与者共同贡献随机数。
 - **单实例限流**：登录限流在进程内，重启清零；多实例部署需改用共享存储。
 - **反向代理**：放在 Nginx/Caddy 后时设置 `TRUST_PROXY=true` 和 `COOKIE_SECURE=true`；不要在未受信任代理的情况下开启 `TRUST_PROXY`，否则客户端可伪造 `X-Forwarded-For` 绕过限流。
 - **奖品文件内容**：管理员可上传任意文件，中奖者下载/预览时由浏览器处理；仅安全类型允许内联预览，但请只信任管理员账号。
@@ -86,7 +88,7 @@
 ## 应急响应
 
 - **访问令牌泄露**：在 New API 撤销该访问令牌；如怀疑会话被利用，清空 `sessions` 表并轮换 `SESSION_SECRET`（所有会话立即失效）。
-- **管理员账号异常**：在 New API 调整角色或修改 `ADMIN_*` 白名单，重启服务并让相关用户重新登录；检查 `/admin/audit`。
+- **管理员账号异常**：在 New API 调整角色或修改 `ADMIN_*` 白名单，重启服务并让相关用户重新登录；如需立即下线旧会话，清空 `sessions` 表或轮换 `SESSION_SECRET`；检查 `/admin/audit`。
 - **依赖漏洞**：运行 `pnpm audit --prod` 与 `pnpm --dir web audit --prod`，升级后重新执行 `pnpm test` 和 `pnpm build`。
 - **检查命令**：
   ```bash

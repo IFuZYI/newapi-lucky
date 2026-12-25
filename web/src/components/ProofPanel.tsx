@@ -11,6 +11,13 @@ interface VerifyResult {
   steps: Step[];
 }
 
+interface VerifyContext {
+  lotteryId: number;
+  seedCommitment: string;
+  prizes: { id: number; quantity: number }[];
+  winnerEntries: { prizeId: number; entryId: number }[];
+}
+
 function hexToBytes(hex: string): Uint8Array {
   if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) throw new Error('invalid hex');
   const out = new Uint8Array(hex.length / 2);
@@ -24,15 +31,24 @@ function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function verifyProof(proof: Proof): Promise<VerifyResult> {
+async function verifyProof(proof: Proof, context: VerifyContext): Promise<VerifyResult> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto unavailable');
 
   const steps: Step[] = [];
-  const seedBytes = hexToBytes(proof.seed);
+  const structureOk =
+    proof.version === 1 &&
+    proof.algorithm === 'HMAC-SHA256' &&
+    proof.lotteryId === context.lotteryId;
+  steps.push({ label: '证明结构与抽奖 ID 校验', ok: structureOk });
 
+  const bindingOk = proof.seedCommitment === context.seedCommitment;
+  steps.push({ label: '开奖前承诺绑定校验', ok: bindingOk });
+
+  const seedBytes = hexToBytes(proof.seed);
   const digest = new Uint8Array(await subtle.digest('SHA-256', seedBytes as BufferSource));
-  steps.push({ label: '种子承诺校验', ok: bytesToHex(digest) === proof.seedCommitment });
+  const commitmentOk = bytesToHex(digest) === proof.seedCommitment && bindingOk;
+  steps.push({ label: '种子承诺校验', ok: commitmentOk });
 
   const key = await subtle.importKey(
     'raw',
@@ -80,7 +96,27 @@ async function verifyProof(proof: Proof): Promise<VerifyResult> {
         item.quantity === proof.prizes[index].quantity &&
         JSON.stringify(item.winnerEntryIds) === JSON.stringify(proof.prizes[index].winnerEntryIds),
     );
-  steps.push({ label: '中奖分配校验', ok: allocationOk });
+  const prizeListOk =
+    proof.prizes.length === context.prizes.length &&
+    context.prizes.every(
+      (prize, index) =>
+        proof.prizes[index].prizeId === prize.id &&
+        proof.prizes[index].quantity === prize.quantity,
+    );
+  steps.push({ label: '中奖分配与奖品列表校验', ok: allocationOk && prizeListOk });
+
+  const knownPrizeIds = new Set(context.prizes.map((prize) => prize.id));
+  const winnerListOk =
+    context.winnerEntries.every((winner) => knownPrizeIds.has(winner.prizeId)) &&
+    context.prizes.every((prize) => {
+      const expectedIds = context.winnerEntries
+        .filter((winner) => winner.prizeId === prize.id)
+        .map((winner) => winner.entryId);
+      const actualIds =
+        proof.prizes.find((item) => item.prizeId === prize.id)?.winnerEntryIds ?? [];
+      return JSON.stringify(expectedIds) === JSON.stringify(actualIds);
+    });
+  steps.push({ label: '中奖名单核对', ok: winnerListOk });
 
   return { ok: steps.every((step) => step.ok), steps };
 }
@@ -109,9 +145,15 @@ function CopyButton({ value }: { value: string }) {
 export function ProofPanel({
   proof,
   seedCommitment,
+  lotteryId,
+  prizes,
+  winnerEntries,
 }: {
   proof: Proof | null;
   seedCommitment: string;
+  lotteryId: number;
+  prizes: { id: number; quantity: number }[];
+  winnerEntries: { prizeId: number; entryId: number }[];
 }) {
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,14 +164,16 @@ export function ProofPanel({
     setChecking(true);
     setError(null);
     try {
-      setResult(await verifyProof(proof));
+      setResult(
+        await verifyProof(proof, { lotteryId, seedCommitment, prizes, winnerEntries }),
+      );
     } catch {
       setResult(null);
       setError('当前环境不支持浏览器端验证（需要 HTTPS 或 localhost）。可以复制种子与证明，用相同算法自行验证。');
     } finally {
       setChecking(false);
     }
-  }, [proof]);
+  }, [proof, lotteryId, seedCommitment, prizes, winnerEntries]);
 
   useEffect(() => {
     setResult(null);
@@ -141,11 +185,11 @@ export function ProofPanel({
     return (
       <section className="panel proof proof--pending">
         <div className="section-head">
-          <h2>公平性承诺</h2>
+          <h2>开奖承诺</h2>
           <span className="muted">开奖前公示</span>
         </div>
         <p className="proof__hint">
-          创建抽奖时已生成随机种子，并在此公示它的 SHA-256 承诺。开奖时会公开种子与完整排序证明，任何人都可以复算。
+          创建抽奖时已生成随机种子，并在此公示它的 SHA-256 承诺。开奖时会公开种子与完整排序证明；验证还会核对开奖前承诺、奖品列表与中奖名单。
         </p>
         <div className="code-row">
           <span className="code-label">承诺值</span>
@@ -159,14 +203,17 @@ export function ProofPanel({
   return (
     <section className="panel proof">
       <div className="section-head">
-        <h2>公平性证明</h2>
+        <h2>开奖证明</h2>
         <span className={`verify-badge ${result?.ok ? 'verify-badge--ok' : result ? 'verify-badge--bad' : ''}`}>
           {checking ? '验证中…' : result ? (result.ok ? '验证通过' : '验证失败') : '等待验证'}
         </span>
       </div>
       <p className="proof__hint">
         算法：{proof.algorithm}，种子为 32 字节随机数。每个参与条目计算
-        HMAC-SHA256(种子, "抽奖ID:条目ID")，按得分升序排列后依次分配奖品。
+        HMAC-SHA256(种子, "抽奖ID:条目ID")，按得分升序排列后依次分配奖品。验证会检查种子与开奖前承诺、奖品列表及中奖名单是否一致。
+      </p>
+      <p className="proof__hint">
+        信任边界：种子由服务器生成并保存在数据库中，拥有数据库权限的运营方仍可能在开奖前得知种子；该证明能防止开奖后替换种子或篡改排序，但不能证明运营方事先不知道结果。
       </p>
       <div className="code-row">
         <span className="code-label">种子</span>

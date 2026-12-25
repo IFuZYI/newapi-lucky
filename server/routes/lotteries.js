@@ -30,7 +30,7 @@ export function createLotteriesRouter({ db }) {
   const listPrizes = db.prepare('SELECT * FROM prizes WHERE lottery_id = ? ORDER BY sort_order, id');
   const countEntries = db.prepare('SELECT COUNT(*) AS n FROM entries WHERE lottery_id = ?');
   const listPublicWinners = db.prepare(`
-    SELECT w.prize_id, w.rank, p.name AS prize_name, p.sort_order,
+    SELECT w.prize_id, w.entry_id, w.rank, p.name AS prize_name, p.sort_order,
            u.username, u.display_name
     FROM winners w
     JOIN prizes p ON p.id = w.prize_id
@@ -105,6 +105,7 @@ export function createLotteriesRouter({ db }) {
             grouped.push(group);
           }
           group.winners.push({
+            entryId: row.entry_id,
             username: row.username,
             displayName: row.display_name || row.username,
             rank: row.rank,

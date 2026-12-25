@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ApiError } from '../api';
+import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { useToast } from '../toast';
 
@@ -13,6 +13,25 @@ export function LoginPage() {
   const [show, setShow] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [newapiBaseUrl, setNewapiBaseUrl] = useState('https://api.catcat.top');
+
+  useEffect(() => {
+    api<{ newapiBaseUrl?: string }>('/api/health')
+      .then((data) => {
+        if (data.newapiBaseUrl) setNewapiBaseUrl(data.newapiBaseUrl);
+      })
+      .catch(() => {
+        // Keep the default link when the health endpoint is unavailable.
+      });
+  }, []);
+
+  const newapiHost = (() => {
+    try {
+      return new URL(newapiBaseUrl).host;
+    } catch {
+      return 'api.catcat.top';
+    }
+  })();
 
   const requestedNext = params.get('next') || '/';
   const next =
@@ -53,8 +72,8 @@ export function LoginPage() {
               <strong>打开 New API 面板</strong>
               <span>
                 前往{' '}
-                <a href="https://api.catcat.top" target="_blank" rel="noreferrer">
-                  api.catcat.top
+                <a href={newapiBaseUrl} target="_blank" rel="noreferrer">
+                  {newapiHost}
                 </a>{' '}
                 并登录你的账号。
               </span>

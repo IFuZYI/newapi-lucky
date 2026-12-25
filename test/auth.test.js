@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
-import { makeTestContext, verifierFor, loginAs, dbDump, ALICE, ADMIN } from './helpers.js';
+import { makeTestContext, verifierFor, loginAs, authed, dbDump, ALICE, ADMIN } from './helpers.js';
 import { verifyNewApiKey } from '../server/auth.js';
 import { AppError } from '../server/errors.js';
 
@@ -76,6 +76,18 @@ test('verifyNewApiKey rejects disabled upstream accounts', async () => {
       ),
     (err) => err instanceof AppError && err.status === 403 && err.code === 'account_disabled',
   );
+});
+
+test('verifyNewApiKey maps upstream 5xx and 429 responses to upstream_unavailable', async () => {
+  for (const status of [429, 500, 503]) {
+    await assert.rejects(
+      () =>
+        verifyNewApiKey('nap_x', 'https://api.example.com', async () =>
+          new Response('upstream error', { status }),
+        ),
+      (err) => err instanceof AppError && err.status === 502 && err.code === 'upstream_unavailable',
+    );
+  }
 });
 
 test('login sets an HttpOnly session cookie, returns csrf token, and never persists the key', async () => {
@@ -345,6 +357,40 @@ test('failed logins are audited without storing the attempted key', async () => 
       .all();
     assert.equal(rows.length, 1);
     assert.equal(rows[0].detail_json.includes('nap_this_key_must_not_be_logged'), false);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('tampered session cookies are ignored', async () => {
+  const ctx = makeTestContext();
+  try {
+    const { res } = await loginAs(ctx.app, 'nap_alice');
+    const [pair] = res.headers['set-cookie'][0].split(';');
+    const [name, value] = pair.split('=');
+    const tamperedValue = `${value.slice(0, -2)}${value.endsWith('AA') ? 'BB' : 'AA'}`;
+    const me = await request(ctx.app)
+      .get('/api/auth/me')
+      .set('Cookie', `${name}=${tamperedValue}`);
+    assert.equal(me.body.user, null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a CSRF token from another session is rejected', async () => {
+  const ctx = makeTestContext();
+  try {
+    const alice = await authed(ctx.app, 'nap_alice');
+    const bob = await authed(ctx.app, 'nap_bob');
+    const res = await bob.agent
+      .post('/api/auth/logout')
+      .set('X-CSRF-Token', alice.csrf);
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error.code, 'csrf_failed');
+
+    const me = await bob.agent.get('/api/auth/me');
+    assert.equal(me.body.user.username, 'bob');
   } finally {
     ctx.cleanup();
   }
