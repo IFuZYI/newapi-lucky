@@ -153,6 +153,10 @@ code {
 }
 
 .brand__text strong {
+  max-width: min(30vw, 18rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 22px;
   letter-spacing: 0.02em;
 }
@@ -443,6 +447,13 @@ textarea:focus-visible {
   margin-bottom: 12px;
 }
 
+.ticket__brand,
+.hero__lead,
+.login-intro,
+.site-footer {
+  overflow-wrap: anywhere;
+}
+
 .ticket__brand {
   display: inline-flex;
   align-items: center;
@@ -731,7 +742,22 @@ textarea:focus-visible {
 }
 
 .login-intro h1 {
-  font-size: clamp(2.2rem, 5vw, 3.5rem);
+  font-size: clamp(1.875rem, 5vw, 3.5rem);
+  text-wrap: balance;
+}
+
+.login-intro h1 span {
+  white-space: nowrap;
+}
+
+.login-card .field, .login-card .form-error {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 680px) {
+  .page.login-page {
+    padding-top: 24px;
+  }
 }
 
 .steps {
@@ -834,21 +860,6 @@ textarea:focus-visible {
   font-weight: 400;
   color: var(--ink);
   background: #fff;
-}
-
-.select {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 12px;
-  font: inherit;
-  color: var(--ink);
-  background: #fff;
-}
-
-.select:focus {
-  outline: 2px solid var(--blue);
-  outline-offset: 1px;
-  border-color: var(--blue);
 }
 
 .field input:focus,
@@ -1182,6 +1193,7 @@ textarea:focus-visible {
 }
 
 .proof__hint {
+  overflow-wrap: anywhere;
   color: var(--ink-soft);
   font-size: 14px;
   margin: 0;
@@ -1666,6 +1678,7 @@ tbody tr:last-child td {
 }
 
 .toast-viewport {
+  pointer-events: none;
   position: fixed;
   right: 20px;
   bottom: 20px;
@@ -1808,7 +1821,7 @@ tbody tr:last-child td {
 
   .header__inner {
     height: auto;
-    padding: 12px 0;
+    padding: 10px 14px;
     flex-wrap: wrap;
     gap: 10px 16px;
   }
@@ -1826,6 +1839,23 @@ tbody tr:last-child td {
 
   .user-chip__name {
     max-width: 90px;
+  }
+  .user-chip__badge {
+    display: none;
+  }
+  .user-chip {
+    max-width: calc(55vw - 80px);
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: auto auto auto auto auto;
+    width: 100%;
+    gap: 3px;
+  }
+  .filter {
+    min-height: 44px;
+    padding: 5px 2px;
+    border-radius: 9px;
   }
 
   .lottery-grid,
@@ -1868,6 +1898,15 @@ tbody tr:last-child td {
 
   .form-actions .btn {
     flex: 1;
+  }
+}
+
+@media (max-width: 360px) {
+  .user-chip__name {
+    display: none;
+  }
+  .user-chip {
+    padding: 4px;
   }
 }
 

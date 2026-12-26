@@ -104,6 +104,41 @@ const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
     `,
   },
+  {
+    version: 2,
+    rebuild: true,
+    sql: `
+      ALTER TABLE lotteries ADD COLUMN mode TEXT NOT NULL DEFAULT 'manual';
+      ALTER TABLE lotteries ADD COLUMN pool TEXT NOT NULL DEFAULT 'fixed';
+      ALTER TABLE lotteries ADD COLUMN game TEXT NOT NULL DEFAULT 'classic';
+      ALTER TABLE lotteries ADD COLUMN theme TEXT;
+      ALTER TABLE lotteries ADD COLUMN rule_hash TEXT;
+      ALTER TABLE entries ADD COLUMN position INTEGER;
+      CREATE UNIQUE INDEX entry_position ON entries(lottery_id,position);
+      CREATE UNIQUE INDEX winner_once ON winners(entry_id);
+      CREATE UNIQUE INDEX winner_stock ON winners(prize_id,rank);
+      CREATE TABLE new_prizes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, lottery_id INTEGER NOT NULL REFERENCES lotteries(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', quantity INTEGER NOT NULL CHECK(quantity>0),
+        sort_order INTEGER NOT NULL DEFAULT 0, file_key TEXT, file_name TEXT, file_size INTEGER, file_mime TEXT, file_sha256 TEXT,
+        created_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'file', probability INTEGER NOT NULL DEFAULT 0,
+        level TEXT NOT NULL DEFAULT '', cover TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO new_prizes(id,lottery_id,name,description,quantity,sort_order,file_key,file_name,file_size,file_mime,file_sha256,created_at)
+        SELECT id,lottery_id,name,description,quantity,sort_order,file_key,file_name,file_size,file_mime,file_sha256,created_at FROM prizes;
+      DROP TABLE prizes;
+      ALTER TABLE new_prizes RENAME TO prizes;
+      CREATE INDEX idx_prizes_lottery ON prizes(lottery_id);
+      CREATE TABLE prize_contents(prize_id INTEGER PRIMARY KEY REFERENCES prizes(id) ON DELETE CASCADE, content TEXT NOT NULL);
+      CREATE TABLE prize_codes(id INTEGER PRIMARY KEY, prize_id INTEGER NOT NULL REFERENCES prizes(id) ON DELETE CASCADE,
+        code TEXT NOT NULL, winner_id INTEGER UNIQUE REFERENCES winners(id), UNIQUE(prize_id,code));
+      CREATE INDEX spare_codes ON prize_codes(prize_id,winner_id,id);
+      CREATE TABLE prize_claims(winner_id INTEGER PRIMARY KEY REFERENCES winners(id) ON DELETE CASCADE, claimed_at INTEGER NOT NULL);
+      CREATE TABLE themes(id TEXT, version TEXT, manifest TEXT NOT NULL, current INTEGER NOT NULL, PRIMARY KEY(id,version));
+      CREATE TABLE theme_settings(id TEXT PRIMARY KEY, settings TEXT NOT NULL);
+      CREATE TABLE site_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    `,
+  },
 ];
 
 export function openDb(dbPath) {
@@ -120,14 +155,20 @@ export function openDb(dbPath) {
   `);
 
   const applied = new Set(
-    db.prepare('SELECT version FROM schema_migrations').all().map((row) => row.version),
+    db
+      .prepare('SELECT version FROM schema_migrations')
+      .all()
+      .map((row) => row.version),
   );
 
   for (const migration of MIGRATIONS) {
     if (applied.has(migration.version)) continue;
+    if (migration.rebuild) db.exec('PRAGMA foreign_keys=OFF');
     db.exec('BEGIN IMMEDIATE;');
     try {
       db.exec(migration.sql);
+      if (migration.rebuild && db.prepare('PRAGMA foreign_key_check').get())
+        throw new Error('迁移后外键检查失败');
       db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
         migration.version,
         Date.now(),
@@ -136,6 +177,8 @@ export function openDb(dbPath) {
     } catch (error) {
       db.exec('ROLLBACK;');
       throw error;
+    } finally {
+      if (migration.rebuild) db.exec('PRAGMA foreign_keys=ON');
     }
   }
 

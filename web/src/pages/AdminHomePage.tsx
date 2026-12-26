@@ -54,7 +54,7 @@ export function AdminHomePage() {
       <div className="page-head">
         <div>
           <h1>管理后台</h1>
-          <p className="lead">创建抽奖、上传奖品文件、开奖并查看中奖者。</p>
+          <p className="lead">管理活动、库存与网站外观。</p>
         </div>
         <div className="page-head__actions">
           <Link className="btn btn--primary" to="/admin/lotteries/new">
@@ -62,6 +62,12 @@ export function AdminHomePage() {
           </Link>
           <Link className="btn btn--ghost" to="/admin/lotteries">
             抽奖列表
+          </Link>
+          <Link className="btn btn--ghost" to="/admin/themes">
+            外观管理
+          </Link>
+          <Link className="btn btn--ghost" to="/admin/inventory">
+            奖品库存
           </Link>
           <Link className="btn btn--ghost" to="/admin/users">
             用户
@@ -72,6 +78,20 @@ export function AdminHomePage() {
         </div>
       </div>
 
+      <section className="panel">
+        <h2>
+          待开奖 {stats.pending} 场 · 剩余奖品 {stats.inventory} 份
+        </h2>
+        <div className="trend">
+          近七天参与{' '}
+          {stats.trend.map((t) => (
+            <span key={t.day}>
+              {t.day.slice(5)} <meter value={t.n} max={Math.max(...stats.trend.map((d) => d.n))} /> {t.n}
+            </span>
+          ))}
+          {!stats.trend.length && '暂无参与'}
+        </div>
+      </section>
       <div className="stat-grid">
         <div className="stat">
           <span className="stat__label">用户</span>

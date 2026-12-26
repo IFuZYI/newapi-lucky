@@ -1,3 +1,4 @@
+import { Themes, Inventory } from './pages/Management';
 import { Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { RequireAdmin, RequireAuth } from './components/Guards';
@@ -17,6 +18,22 @@ export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
+        <Route
+          path="admin/themes"
+          element={
+            <RequireAdmin>
+              <Themes />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="admin/inventory"
+          element={
+            <RequireAdmin>
+              <Inventory />
+            </RequireAdmin>
+          }
+        />
         <Route index element={<HomePage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="lotteries/:id" element={<LotteryDetailPage />} />

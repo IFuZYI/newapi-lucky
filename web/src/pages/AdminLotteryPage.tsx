@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { DraftFields, DraftSteps, type EditForm } from '../components/Draft';
+import { PrizeEditor, PrizeSummary, Reward } from '../components/Rewards';
+import { Wizard, type WizardNavigation } from '../components/Wizard';
+import { modes, games } from '../types';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, formatBytes, formatDate, toDateTimeLocal } from '../api';
+import { api, formatDate, toDateTimeLocal } from '../api';
 import { useToast } from '../toast';
 import type { AdminLotteryDetail, Participant, Paged, Prize } from '../types';
 import { Modal } from '../components/Modal';
@@ -9,23 +13,6 @@ import { ProofPanel } from '../components/ProofPanel';
 import { StatusStamp } from '../components/StatusStamp';
 import { ErrorBlock, LoadingBlock } from '../components/States';
 
-interface EditForm {
-  title: string;
-  description: string;
-  rules: string;
-  startAt: string;
-  endAt: string;
-  maxParticipants: string;
-}
-
-interface PrizeForm {
-  name: string;
-  description: string;
-  quantity: string;
-  sortOrder: string;
-  file: File | null;
-}
-
 interface ConfirmState {
   title: string;
   message: string;
@@ -33,14 +20,6 @@ interface ConfirmState {
   danger?: boolean;
   onConfirm: () => Promise<void>;
 }
-
-const EMPTY_PRIZE_FORM: PrizeForm = {
-  name: '',
-  description: '',
-  quantity: '1',
-  sortOrder: '0',
-  file: null,
-};
 
 export function AdminLotteryPage() {
   const { id } = useParams();
@@ -61,12 +40,21 @@ export function AdminLotteryPage() {
     maxParticipants: '',
   });
 
-  const [prizeForm, setPrizeForm] = useState<PrizeForm>(EMPTY_PRIZE_FORM);
-  const [fileInputKey, setFileInputKey] = useState(0);
-  const [prizeUploading, setPrizeUploading] = useState(false);
-  const [editingPrizeId, setEditingPrizeId] = useState<number | null>(null);
-  const [editPrizeForm, setEditPrizeForm] = useState<PrizeForm>(EMPTY_PRIZE_FORM);
-
+  const [step, go] = useState(location.search.includes('step=prizes') ? 1 : 0);
+  const [mode, setMode] = useState<keyof typeof modes>('manual');
+  const wizard = useRef<WizardNavigation>(null);
+  const basics = useRef<HTMLFormElement>(null);
+  const original = useRef<EditForm>(editForm);
+  function visit(target: number) {
+    if (target === step || busy) return;
+    if (wizard.current) return wizard.current.visit(target);
+    if (step === 0 && original.current !== editForm) {
+      if (basics.current?.reportValidity()) void saveEdit(target);
+      return;
+    }
+    go(target);
+  }
+  const [editing, edit] = useState<number | null>(null);
   const [participants, setParticipants] = useState<Paged<Participant> | null>(null);
   const [participantsLoading, setParticipantsLoading] = useState(false);
   const [query, setQuery] = useState('');
@@ -75,22 +63,27 @@ export function AdminLotteryPage() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const loadDetail = useCallback(async (syncForm = true) => {
-    const data = await api<AdminLotteryDetail>(`/api/admin/lotteries/${id}`);
-    setDetail(data);
-    if (syncForm) {
-      setEditForm({
-        title: data.lottery.title,
-        description: data.lottery.description,
-        rules: data.lottery.rules,
-        startAt: toDateTimeLocal(new Date(data.lottery.startAt)),
-        endAt: toDateTimeLocal(new Date(data.lottery.endAt)),
-        maxParticipants:
-          data.lottery.maxParticipants !== null ? String(data.lottery.maxParticipants) : '',
-      });
-    }
-    return data;
-  }, [id]);
+  const loadDetail = useCallback(
+    async (syncForm = true) => {
+      const data = await api<AdminLotteryDetail>(`/api/admin/lotteries/${id}`);
+      setDetail(data);
+      setMode(data.lottery.mode);
+      if (syncForm) {
+        original.current = {
+          title: data.lottery.title,
+          description: data.lottery.description,
+          rules: data.lottery.rules,
+          startAt: toDateTimeLocal(new Date(data.lottery.startAt)),
+          endAt: toDateTimeLocal(new Date(data.lottery.endAt)),
+          maxParticipants:
+            data.lottery.maxParticipants !== null ? String(data.lottery.maxParticipants) : '',
+        };
+        setEditForm(original.current);
+      }
+      return data;
+    },
+    [id],
+  );
 
   useEffect(() => {
     let active = true;
@@ -145,8 +138,7 @@ export function AdminLotteryPage() {
     }
   };
 
-  const saveEdit = async (event: FormEvent) => {
-    event.preventDefault();
+  const saveEdit = async (target: number) => {
     if (!detail) return;
     const startMs = new Date(editForm.startAt).getTime();
     const endMs = new Date(editForm.endAt).getTime();
@@ -181,6 +173,7 @@ export function AdminLotteryPage() {
       });
       toast.success('已保存修改');
       await loadDetail();
+      go(target);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '保存失败');
     } finally {
@@ -236,102 +229,30 @@ export function AdminLotteryPage() {
 
   const drawLottery = () => {
     if (!detail) return;
+    const instant = detail.lottery.mode === 'instant';
     const ended = detail.lottery.phase === 'ended';
     setConfirm({
-      title: ended ? '开奖' : '提前开奖',
-      message: ended
-        ? '开奖后将公示中奖名单和验证证明，无法撤销。确定开奖吗？'
-        : '抽奖尚未到结束时间。提前开奖会跳过剩余等待时间，且无法撤销。确定提前开奖吗？',
-      confirmLabel: ended ? '开奖' : '提前开奖',
+      title: instant ? '结束活动' : ended ? '开奖' : '提前开奖',
+      message: instant
+        ? '结束后不再接受参与，已发奖品保留，将公示中奖名单和复核材料。'
+        : ended
+          ? '开奖后将公示中奖名单和验证证明，无法撤销。确定开奖吗？'
+          : '抽奖尚未到结束时间。提前开奖会跳过剩余等待时间，且无法撤销。确定提前开奖吗？',
+      confirmLabel: instant ? '结束活动' : ended ? '开奖' : '提前开奖',
       danger: !ended,
       onConfirm: async () => {
-        const result = await api<{ winners: unknown[] }>(`/api/admin/lotteries/${id}/draw`, {
-          method: 'POST',
-          json: { force: !ended },
-        });
+        const result = await api<{ winners: unknown[] }>(
+          `/api/admin/lotteries/${id}/${detail.lottery.mode === 'instant' ? 'finish' : 'draw'}`,
+          {
+            method: 'POST',
+            json: { force: !ended },
+          },
+        );
         toast.success(`开奖完成，共 ${result.winners.length} 位中奖者`);
         await loadDetail();
         await loadParticipants(page, query);
       },
     });
-  };
-
-  const addPrize = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!prizeForm.name.trim()) {
-      toast.error('请输入奖品名称');
-      return;
-    }
-    const quantity = Number(prizeForm.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      toast.error('奖品数量至少为 1');
-      return;
-    }
-    if (!prizeForm.file) {
-      toast.error('请选择奖品文件');
-      return;
-    }
-    const formData = new FormData();
-    formData.append('name', prizeForm.name.trim());
-    formData.append('description', prizeForm.description);
-    formData.append('quantity', String(quantity));
-    formData.append('sortOrder', String(Number(prizeForm.sortOrder) || 0));
-    formData.append('file', prizeForm.file);
-
-    setPrizeUploading(true);
-    try {
-      await api(`/api/admin/lotteries/${id}/prizes`, { method: 'POST', body: formData });
-      toast.success('奖品已添加');
-      setPrizeForm(EMPTY_PRIZE_FORM);
-      setFileInputKey((value) => value + 1);
-      await loadDetail(false);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '添加奖品失败');
-    } finally {
-      setPrizeUploading(false);
-    }
-  };
-
-  const startEditPrize = (prize: Prize) => {
-    setEditingPrizeId(prize.id);
-    setEditPrizeForm({
-      name: prize.name,
-      description: prize.description,
-      quantity: String(prize.quantity),
-      sortOrder: String(prize.sortOrder),
-      file: null,
-    });
-  };
-
-  const savePrize = async (event: FormEvent, prizeId: number) => {
-    event.preventDefault();
-    if (!editPrizeForm.name.trim()) {
-      toast.error('请输入奖品名称');
-      return;
-    }
-    const quantity = Number(editPrizeForm.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      toast.error('奖品数量至少为 1');
-      return;
-    }
-    const formData = new FormData();
-    formData.append('name', editPrizeForm.name.trim());
-    formData.append('description', editPrizeForm.description);
-    formData.append('quantity', String(quantity));
-    formData.append('sortOrder', String(Number(editPrizeForm.sortOrder) || 0));
-    if (editPrizeForm.file) formData.append('file', editPrizeForm.file);
-
-    setBusy(true);
-    try {
-      await api(`/api/admin/prizes/${prizeId}`, { method: 'PATCH', body: formData });
-      toast.success('奖品已更新');
-      setEditingPrizeId(null);
-      await loadDetail(false);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '更新奖品失败');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const deletePrize = (prize: Prize) => {
@@ -372,7 +293,7 @@ export function AdminLotteryPage() {
   const totalPrizes = detail.prizes.reduce((sum, prize) => sum + prize.quantity, 0);
 
   return (
-    <div className="container page">
+    <div className={isDraft ? 'container page draft-page' : 'container page'}>
       <div className="page-head">
         <div>
           <Link to="/admin" className="back-link">
@@ -382,26 +303,53 @@ export function AdminLotteryPage() {
             <h1>{lottery.title}</h1>
             <StatusStamp phase={lottery.phase} animate={isDrawn} />
           </div>
-          <p className="lead">{lottery.description || '暂无描述'}</p>
+          {!isDraft && (
+            <>
+              <p>
+                {modes[lottery.mode]} · {games[lottery.game]}
+              </p>
+              <p className="lead">{lottery.description || '暂无描述'}</p>
+            </>
+          )}
         </div>
         <div className="page-head__actions">
           {isDraft ? (
-            <button type="button" className="btn btn--primary" onClick={publishLottery} disabled={busy}>
-              发布抽奖
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => visit(6)}
+              disabled={busy || !totalPrizes}
+            >
+              预览发布
             </button>
           ) : null}
           {isPublished ? (
-            <button type="button" className="btn btn--primary" onClick={drawLottery} disabled={busy}>
-              开奖
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={drawLottery}
+              disabled={busy}
+            >
+              {lottery.mode === 'instant' ? '结束活动' : '开奖'}
             </button>
           ) : null}
-          {isDraft || isPublished ? (
-            <button type="button" className="btn btn--ghost" onClick={cancelLottery} disabled={busy}>
+          {isDraft || (isPublished && !(lottery.mode === 'instant' && detail.entryCount)) ? (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={cancelLottery}
+              disabled={busy}
+            >
               取消抽奖
             </button>
           ) : null}
           {isDraft || isCancelled ? (
-            <button type="button" className="btn btn--danger" onClick={deleteLottery} disabled={busy}>
+            <button
+              type="button"
+              className="btn btn--danger"
+              onClick={deleteLottery}
+              disabled={busy}
+            >
               删除抽奖
             </button>
           ) : null}
@@ -413,121 +361,80 @@ export function AdminLotteryPage() {
         </div>
       </div>
 
-      <div className="admin-main">
-          {isDraft ? (
+      <div className={isDraft ? 'admin-main draft-sheet' : 'admin-main'}>
+        {isDraft && (
+          <DraftSteps
+            step={step}
+            instant={mode === 'instant'}
+            hasPrizes={totalPrizes > 0}
+            go={visit}
+          />
+        )}
+        {isDraft ? (
+          step === 0 && (
             <section className="panel">
               <div className="section-head">
                 <h2>基础信息</h2>
                 <span className="muted">草稿可编辑</span>
               </div>
-              <form className="form" onSubmit={saveEdit}>
-                <label className="field">
-                  <span>抽奖标题</span>
-                  <input
-                    value={editForm.title}
-                    onChange={(event) => setEditForm({ ...editForm, title: event.target.value })}
-                    maxLength={120}
-                    required
-                  />
-                </label>
-                <label className="field">
-                  <span>描述</span>
-                  <textarea
-                    rows={3}
-                    value={editForm.description}
-                    onChange={(event) => setEditForm({ ...editForm, description: event.target.value })}
-                    maxLength={5000}
-                  />
-                </label>
-                <label className="field">
-                  <span>抽奖规则</span>
-                  <textarea
-                    rows={4}
-                    value={editForm.rules}
-                    onChange={(event) => setEditForm({ ...editForm, rules: event.target.value })}
-                    maxLength={5000}
-                  />
-                </label>
-                <div className="form-grid">
-                  <label className="field">
-                    <span>开始时间</span>
-                    <input
-                      type="datetime-local"
-                      value={editForm.startAt}
-                      onChange={(event) => setEditForm({ ...editForm, startAt: event.target.value })}
-                      required
-                    />
-                  </label>
-                  <label className="field">
-                    <span>结束时间</span>
-                    <input
-                      type="datetime-local"
-                      value={editForm.endAt}
-                      onChange={(event) => setEditForm({ ...editForm, endAt: event.target.value })}
-                      required
-                    />
-                  </label>
-                </div>
-                <label className="field">
-                  <span>人数上限（可选）</span>
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={editForm.maxParticipants}
-                    onChange={(event) =>
-                      setEditForm({ ...editForm, maxParticipants: event.target.value })
-                    }
-                    placeholder="留空表示不限制"
-                  />
-                </label>
+              <form
+                ref={basics}
+                className="form"
+                inert={busy}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveEdit(1);
+                }}
+              >
+                <DraftFields value={editForm} change={setEditForm} />
                 <div className="form-actions">
                   <button type="submit" className="btn btn--primary" disabled={busy}>
-                    {busy ? '保存中…' : '保存修改'}
+                    {busy ? '保存中…' : '保存并继续'}
                   </button>
                 </div>
               </form>
             </section>
-          ) : (
-            <section className="panel">
-              <div className="section-head">
-                <h2>基础信息</h2>
+          )
+        ) : (
+          <section className="panel">
+            <div className="section-head">
+              <h2>基础信息</h2>
+            </div>
+            <dl className="info-grid">
+              <div>
+                <dt>开始时间</dt>
+                <dd>{formatDate(lottery.startAt)}</dd>
               </div>
-              <dl className="info-grid">
-                <div>
-                  <dt>开始时间</dt>
-                  <dd>{formatDate(lottery.startAt)}</dd>
-                </div>
-                <div>
-                  <dt>结束时间</dt>
-                  <dd>{formatDate(lottery.endAt)}</dd>
-                </div>
-                <div>
-                  <dt>人数上限</dt>
-                  <dd>{lottery.maxParticipants ?? '不限'}</dd>
-                </div>
-                <div>
-                  <dt>参与人数</dt>
-                  <dd>{lottery.entryCount}</dd>
-                </div>
-                <div>
-                  <dt>创建时间</dt>
-                  <dd>{formatDate(lottery.createdAt)}</dd>
-                </div>
-                <div>
-                  <dt>开奖时间</dt>
-                  <dd>{formatDate(lottery.drawnAt)}</dd>
-                </div>
-              </dl>
-              {lottery.rules ? (
-                <>
-                  <h3>抽奖规则</h3>
-                  <p className="prose">{lottery.rules}</p>
-                </>
-              ) : null}
-            </section>
-          )}
-
+              <div>
+                <dt>结束时间</dt>
+                <dd>{formatDate(lottery.endAt)}</dd>
+              </div>
+              <div>
+                <dt>人数上限</dt>
+                <dd>{lottery.maxParticipants ?? '不限'}</dd>
+              </div>
+              <div>
+                <dt>参与人数</dt>
+                <dd>{lottery.entryCount}</dd>
+              </div>
+              <div>
+                <dt>创建时间</dt>
+                <dd>{formatDate(lottery.createdAt)}</dd>
+              </div>
+              <div>
+                <dt>开奖时间</dt>
+                <dd>{formatDate(lottery.drawnAt)}</dd>
+              </div>
+            </dl>
+            {lottery.rules ? (
+              <>
+                <h3>抽奖规则</h3>
+                <p className="prose">{lottery.rules}</p>
+              </>
+            ) : null}
+          </section>
+        )}
+        {(!isDraft || step === 1) && (
           <section className="panel">
             <div className="section-head">
               <h2>奖品</h2>
@@ -537,137 +444,41 @@ export function AdminLotteryPage() {
             </div>
 
             {detail.prizes.length === 0 ? (
-              <p className="muted">还没有奖品。{isDraft ? '在下方上传第一个奖品文件。' : ''}</p>
+              isDraft ? null : (
+                <p className="muted">还没有奖品。</p>
+              )
             ) : (
               <div className="admin-prize-list">
                 {detail.prizes.map((prize) => (
                   <article key={prize.id} className="admin-prize">
-                    {editingPrizeId === prize.id ? (
-                      <form className="form" onSubmit={(event) => savePrize(event, prize.id)}>
-                        <div className="form-grid">
-                          <label className="field">
-                            <span>奖品名称</span>
-                            <input
-                              value={editPrizeForm.name}
-                              onChange={(event) =>
-                                setEditPrizeForm({ ...editPrizeForm, name: event.target.value })
-                              }
-                              required
-                            />
-                          </label>
-                          <label className="field">
-                            <span>数量</span>
-                            <input
-                              type="number"
-                              min={1}
-                              value={editPrizeForm.quantity}
-                              onChange={(event) =>
-                                setEditPrizeForm({ ...editPrizeForm, quantity: event.target.value })
-                              }
-                              required
-                            />
-                          </label>
-                        </div>
-                        <label className="field">
-                          <span>描述</span>
-                          <textarea
-                            rows={2}
-                            value={editPrizeForm.description}
-                            onChange={(event) =>
-                              setEditPrizeForm({ ...editPrizeForm, description: event.target.value })
-                            }
-                          />
-                        </label>
-                        <div className="form-grid">
-                          <label className="field">
-                            <span>排序</span>
-                            <input
-                              type="number"
-                              min={0}
-                              value={editPrizeForm.sortOrder}
-                              onChange={(event) =>
-                                setEditPrizeForm({ ...editPrizeForm, sortOrder: event.target.value })
-                              }
-                            />
-                          </label>
-                          <label className="field">
-                            <span>替换文件（可选）</span>
-                            <input
-                              type="file"
-                              onChange={(event) =>
-                                setEditPrizeForm({
-                                  ...editPrizeForm,
-                                  file: event.target.files?.[0] ?? null,
-                                })
-                              }
-                            />
-                          </label>
-                        </div>
-                        <p className="muted">
-                          {editPrizeForm.file
-                            ? `已选择：${editPrizeForm.file.name}`
-                            : `当前文件：${prize.fileName}`}
-                        </p>
-                        <div className="form-actions">
-                          <button type="submit" className="btn btn--primary btn--sm" disabled={busy}>
-                            保存
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--sm"
-                            onClick={() => setEditingPrizeId(null)}
-                          >
-                            取消
-                          </button>
-                        </div>
-                      </form>
+                    {editing === prize.id ? (
+                      <PrizeEditor
+                        lotteryId={lottery.id}
+                        prize={prize}
+                        cancel={() => edit(null)}
+                        done={async () => {
+                          edit(null);
+                          await loadDetail(false);
+                        }}
+                      />
                     ) : (
                       <>
-                        <div className="admin-prize__head">
-                          <h3>
-                            {prize.name} <span className="prize-card__qty">× {prize.quantity}</span>
-                          </h3>
-                          <span className="muted">排序 {prize.sortOrder}</span>
-                        </div>
-                        {prize.description ? <p>{prize.description}</p> : null}
-                        <div className="prize-card__file">
-                          <span aria-hidden="true">🎁</span>
-                          <span className="prize-card__filename">{prize.fileName}</span>
-                          <span className="muted">{formatBytes(prize.fileSize)}</span>
-                        </div>
-                        <div className="admin-prize__actions">
-                          <a
-                            className="btn btn--ghost btn--sm"
-                            href={`/api/prizes/${prize.id}/file?inline=1`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            查看
-                          </a>
-                          <a
-                            className="btn btn--ghost btn--sm"
-                            href={`/api/prizes/${prize.id}/file?download=1`}
-                          >
-                            下载
-                          </a>
-                          {isDraft ? (
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--sm"
-                              onClick={() => startEditPrize(prize)}
-                            >
-                              编辑
-                            </button>
-                          ) : null}
-                          {isDraft ? (
-                            <button
-                              type="button"
-                              className="btn btn--danger btn--sm"
-                              onClick={() => deletePrize(prize)}
-                            >
-                              删除
-                            </button>
-                          ) : null}
+                        <PrizeSummary p={prize} />
+                        <div className="form-actions">
+                          {prize.kind !== 'code' && <Reward id={prize.id} kind={prize.kind} />}
+                          {isDraft && (
+                            <>
+                              <button className="btn btn--ghost" onClick={() => edit(prize.id)}>
+                                编辑
+                              </button>
+                              <button
+                                className="btn btn--danger"
+                                onClick={() => deletePrize(prize)}
+                              >
+                                删除
+                              </button>
+                            </>
+                          )}
                         </div>
                       </>
                     )}
@@ -675,125 +486,148 @@ export function AdminLotteryPage() {
                 ))}
               </div>
             )}
-
-            {isDraft ? (
-              <div className="subpanel">
-                <h3>添加奖品</h3>
-                <form className="form" onSubmit={addPrize}>
-                  <div className="form-grid">
-                    <label className="field">
-                      <span>奖品名称</span>
-                      <input
-                        value={prizeForm.name}
-                        onChange={(event) => setPrizeForm({ ...prizeForm, name: event.target.value })}
-                        placeholder="例如：一等奖"
-                        maxLength={120}
-                        required
-                      />
-                    </label>
-                    <label className="field">
-                      <span>数量</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={prizeForm.quantity}
-                        onChange={(event) =>
-                          setPrizeForm({ ...prizeForm, quantity: event.target.value })
-                        }
-                        required
-                      />
-                    </label>
-                  </div>
-                  <label className="field">
-                    <span>奖品描述</span>
-                    <textarea
-                      rows={2}
-                      value={prizeForm.description}
-                      onChange={(event) =>
-                        setPrizeForm({ ...prizeForm, description: event.target.value })
-                      }
-                      maxLength={2000}
-                    />
-                  </label>
-                  <div className="form-grid">
-                    <label className="field">
-                      <span>排序（小的在前）</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={prizeForm.sortOrder}
-                        onChange={(event) =>
-                          setPrizeForm({ ...prizeForm, sortOrder: event.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span>奖品文件</span>
-                      <input
-                        key={fileInputKey}
-                        type="file"
-                        onChange={(event) =>
-                          setPrizeForm({ ...prizeForm, file: event.target.files?.[0] ?? null })
-                        }
-                        required
-                      />
-                    </label>
-                  </div>
-                  <div className="form-actions">
-                    <button type="submit" className="btn btn--primary" disabled={prizeUploading}>
-                      {prizeUploading ? '正在上传…' : '添加奖品'}
+            {isDraft && (
+              <>
+                <div className={totalPrizes ? 'subpanel' : ''}>
+                  {totalPrizes > 0 && <h3>继续添加奖品</h3>}
+                  <PrizeEditor
+                    lotteryId={lottery.id}
+                    done={async () => {
+                      await loadDetail(false);
+                    }}
+                  />
+                </div>
+                {totalPrizes > 0 && (
+                  <div className="draft-next">
+                    <button className="btn btn--primary" onClick={() => go(2)}>
+                      下一步，设置开奖方式
                     </button>
                   </div>
-                </form>
-              </div>
-            ) : null}
+                )}
+              </>
+            )}
           </section>
+        )}
+        {isDraft && step >= 2 && (
+          <Wizard
+            ref={wizard}
+            mode={mode}
+            select={setMode}
+            key={step}
+            detail={detail}
+            step={step}
+            go={go}
+            refresh={loadDetail}
+            publish={publishLottery}
+          />
+        )}
+        {!isDraft && (
+          <>
+            {isDrawn || lottery.mode === 'instant' ? (
+              <section className="panel">
+                <div className="section-head">
+                  <h2>中奖名单</h2>
+                  <a
+                    className="btn btn--ghost btn--sm"
+                    href={`/api/admin/lotteries/${id}/export?type=winners`}
+                  >
+                    导出中奖名单 CSV
+                  </a>
+                </div>
+                {detail.winners.length === 0 ? (
+                  <p className="muted">本场没有产生中奖者。</p>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>奖品</th>
+                          <th>序号</th>
+                          <th>用户名</th>
+                          <th>邮箱</th>
+                          <th>显示名</th>
+                          <th>开奖时间</th>
+                          <th>领取内容</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail.winners.map((winner) => (
+                          <tr key={`${winner.prizeId}-${winner.entryId}`}>
+                            <td>{winner.prizeName}</td>
+                            <td>{winner.rank}</td>
+                            <td>{winner.username}</td>
+                            <td>{winner.email || '—'}</td>
+                            <td>{winner.displayName}</td>
+                            <td className="nowrap">{formatDate(winner.drawnAt)}</td>
+                            <td>
+                              <Reward
+                                id={winner.prizeId}
+                                kind={detail.prizes.find((p) => p.id === winner.prizeId)!.kind}
+                                userId={winner.userId}
+                              />{' '}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ) : null}
 
-          {isDrawn ? (
             <section className="panel">
               <div className="section-head">
-                <h2>中奖名单</h2>
+                <h2>参与者</h2>
                 <a
                   className="btn btn--ghost btn--sm"
-                  href={`/api/admin/lotteries/${id}/export?type=winners`}
+                  href={`/api/admin/lotteries/${id}/export?type=participants`}
                 >
-                  导出中奖名单 CSV
+                  导出参与者 CSV
                 </a>
               </div>
-              {detail.winners.length === 0 ? (
-                <p className="muted">本场没有产生中奖者。</p>
+              <div className="search-form">
+                <input
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="搜索用户名、邮箱或显示名"
+                  aria-label="搜索参与者"
+                />
+              </div>
+              {participantsLoading ? (
+                <LoadingBlock label="加载参与者…" />
+              ) : !participants || participants.items.length === 0 ? (
+                <p className="muted">暂无参与者。</p>
               ) : (
                 <div className="table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th>奖品</th>
-                        <th>序号</th>
                         <th>用户名</th>
                         <th>邮箱</th>
                         <th>显示名</th>
-                        <th>开奖时间</th>
-                        <th>奖品文件</th>
+                        <th>参与时间</th>
+                        <th>状态</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {detail.winners.map((winner) => (
-                        <tr key={`${winner.prizeId}-${winner.entryId}`}>
-                          <td>{winner.prizeName}</td>
-                          <td>{winner.rank}</td>
-                          <td>{winner.username}</td>
-                          <td>{winner.email || '—'}</td>
-                          <td>{winner.displayName}</td>
-                          <td className="nowrap">{formatDate(winner.drawnAt)}</td>
+                      {participants.items.map((participant) => (
+                        <tr key={participant.entryId}>
+                          <td>{participant.username}</td>
+                          <td>{participant.email || '—'}</td>
+                          <td>{participant.displayName}</td>
+                          <td className="nowrap">{formatDate(participant.joinedAt)}</td>
                           <td>
-                            <a
-                              className="text-link"
-                              href={`/api/prizes/${winner.prizeId}/file?download=1`}
-                            >
-                              下载
-                            </a>
+                            {participant.winner ? (
+                              <span className="win-tag">
+                                中奖 · {participant.winner.prizeName}（第 {participant.winner.rank}{' '}
+                                位）
+                              </span>
+                            ) : (
+                              <span className="muted">未中奖</span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -801,87 +635,29 @@ export function AdminLotteryPage() {
                   </table>
                 </div>
               )}
+              {participants ? (
+                <Pagination
+                  page={participants.page}
+                  total={participants.total}
+                  pageSize={participants.pageSize}
+                  onChange={setPage}
+                />
+              ) : null}
             </section>
-          ) : null}
-
-          <section className="panel">
-            <div className="section-head">
-              <h2>参与者</h2>
-              <a
-                className="btn btn--ghost btn--sm"
-                href={`/api/admin/lotteries/${id}/export?type=participants`}
-              >
-                导出参与者 CSV
-              </a>
-            </div>
-            <div className="search-form">
-              <input
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setPage(1);
-                }}
-                placeholder="搜索用户名、邮箱或显示名"
-                aria-label="搜索参与者"
-              />
-            </div>
-            {participantsLoading ? (
-              <LoadingBlock label="加载参与者…" />
-            ) : !participants || participants.items.length === 0 ? (
-              <p className="muted">暂无参与者。</p>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>用户名</th>
-                      <th>邮箱</th>
-                      <th>显示名</th>
-                      <th>参与时间</th>
-                      <th>状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {participants.items.map((participant) => (
-                      <tr key={participant.entryId}>
-                        <td>{participant.username}</td>
-                        <td>{participant.email || '—'}</td>
-                        <td>{participant.displayName}</td>
-                        <td className="nowrap">{formatDate(participant.joinedAt)}</td>
-                        <td>
-                          {participant.winner ? (
-                            <span className="win-tag">
-                              中奖 · {participant.winner.prizeName}（第 {participant.winner.rank} 位）
-                            </span>
-                          ) : (
-                            <span className="muted">未中奖</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {participants ? (
-              <Pagination
-                page={participants.page}
-                total={participants.total}
-                pageSize={participants.pageSize}
-                onChange={setPage}
-              />
-            ) : null}
-          </section>
-          <ProofPanel
-            proof={detail.proof}
-            seedCommitment={lottery.seedCommitment}
-            lotteryId={lottery.id}
-            prizes={detail.prizes.map((prize) => ({ id: prize.id, quantity: prize.quantity }))}
-            winnerEntries={detail.winners.map((winner) => ({
-              prizeId: winner.prizeId,
-              entryId: winner.entryId,
-            }))}
-          />
+            <ProofPanel
+              entryCount={lottery.entryCount}
+              ruleHash={lottery.ruleHash}
+              proof={detail.proof}
+              seedCommitment={lottery.seedCommitment}
+              lotteryId={lottery.id}
+              prizes={detail.prizes}
+              winnerEntries={detail.winners.map((winner) => ({
+                prizeId: winner.prizeId,
+                entryId: winner.entryId,
+              }))}
+            />
+          </>
+        )}{' '}
       </div>
 
       <Modal

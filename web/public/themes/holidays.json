@@ -1,0 +1,12 @@
+{
+  "new-year": ["元旦", "新年序章", "#edf3ff #132756 #ffffff #2d50ae #b4caec #435b85", "pop"],
+  "spring-festival": ["春节", "锦绣迎春", "#fff2dc #60191a #fffdfa #b72516 #e6b771 #874831", "pop"],
+  "lantern": ["元宵节", "灯火阑珊", "#fff1eb #491e3e #fffafa #a92c4e #efbca5 #805263", "float"],
+  "qingming": ["清明节", "烟雨江南", "#eff6f1 #1d4040 #fbfffc #296454 #abc9bf #456760", "none"],
+  "labor-day": ["劳动节", "致敬奋斗", "#faf0d8 #422520 #fffaf0 #ad321c #e3bc89 #795240", "rise"],
+  "dragon-boat": ["端午节", "粽情一夏", "#e6f6ee #123e38 #fcfff6 #006856 #93c9b8 #3c665f", "rise"],
+  "mid-autumn": ["中秋节", "月满人间", "#eef2fa #172a54 #fffdf4 #34518e #bbcadf #4c5d79", "float"],
+  "national-day": ["国庆节", "盛世华章", "#fff4e9 #591818 #fffdf8 #b61b26 #efb784 #904137", "rise"],
+  "halloween": ["万圣节", "奇幻之夜", "#f3edff #301947 #fffbff #67339a #cab6e3 #62457a", "pop"],
+  "christmas": ["圣诞节", "冬日奇迹", "#eef7f6 #123b35 #fffefa #ae2437 #accec5 #43645c", "float"]
+}

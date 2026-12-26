@@ -1,0 +1,411 @@
+/* Ticket stock, cut edges and a stamped accent keep the skins related. */
+[data-theme] {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--ink) 9%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+}
+[data-theme] .site-header {
+  background: #131a2a;
+}
+[data-theme] .hero__ticket {
+  border-top: 7px solid var(--orange);
+  animation: var(--effect) 0.65s ease-out;
+}
+[data-theme] .hero h1 {
+  text-wrap: balance;
+  line-height: 1.14;
+}
+[data-theme] .ticket__divider {
+  border-top: 2px dashed var(--line);
+}
+[data-theme] .btn--primary,
+[data-theme] .btn--ink,
+[data-theme] .filter--active {
+  color: var(--contrast);
+}
+[data-theme] .btn--primary:hover {
+  background: var(--orange-dark);
+  filter: brightness(1.1);
+}
+[data-theme] .site-header .btn--ghost {
+  color: white;
+}
+[data-theme] :is(.lottery-card, .stage, .panel, .prize-card) {
+  animation: var(--effect) 0.4s ease-out;
+}
+[data-theme] .hero {
+  padding-top: 2rem;
+}
+[data-theme='midnight'] {
+  background-image:
+    radial-gradient(#fff8 1px, transparent 1px),
+    radial-gradient(ellipse at 20% 0%, #353564, transparent 65%);
+  background-size:
+    61px 61px,
+    100% 100%;
+}
+[data-theme='midnight'] .site-header {
+  background: #0b1021;
+}
+[data-theme='midnight']
+  :is(
+    .filter:not(.filter--active),
+    .prize-card,
+    .win-item,
+    .win-banner,
+    .win-banner__prize,
+    .entry-item,
+    .field input,
+    .search-box,
+    .btn--ghost:not(.site-header *),
+    .game-grid div:not(.lit),
+    .proof .code-row
+  ) {
+  background: var(--surface);
+  color: var(--ink);
+}
+[data-theme='midnight']
+  :is(
+    .stamp,
+    .joined-badge,
+    .prize-card__qty,
+    .win-tag,
+    .win-banner__tag,
+    .verify-badge,
+    .chip,
+    .steps__number
+  ) {
+  color: #19213a;
+  background: #ffdb87;
+}
+[data-theme='midnight'] .hero h1 {
+  letter-spacing: 0.02em;
+}
+[data-theme='festival'] .site-header {
+  background: #7d1020;
+  border-color: #eaa931;
+}
+[data-theme='festival'] .hero__copy {
+  text-align: center;
+}
+[data-theme='festival'] .hero__actions {
+  justify-content: center;
+}
+[data-theme='festival'] .hero__ticket {
+  transform: none;
+  border: 5px double #dda143;
+  background: linear-gradient(145deg, #fffdf4 80%, #ffedbc);
+}
+[data-theme='festival'] .hero h1 {
+  color: #a71027;
+}
+[data-theme='festival'] .ticket__brand:after {
+  content: '福';
+  color: #ffdf88;
+  background: #b51128;
+  padding: 5px;
+  transform: rotate(10deg);
+}
+.theme-banner {
+  display: block;
+  height: clamp(110px, 18vw, 280px);
+  width: 100%;
+  object-fit: cover;
+}
+.theme-item img {
+  width: 100%;
+  border-radius: 12px;
+}
+.theme-item details {
+  margin-top: 1rem;
+}
+.theme-item summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin-bottom: 1rem;
+}
+.trend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.search-box {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 16px;
+  max-width: 100%;
+}
+.preview-bar {
+  background: #ffcd56;
+  color: #211f1b;
+  padding: 8px;
+  text-align: center;
+}
+.preview-bar a {
+  text-decoration: underline;
+}
+.trend meter {
+  width: 4rem;
+}
+.form-actions {
+  flex-wrap: wrap;
+}
+.form-actions input {
+  max-width: 100%;
+}
+.prize-summary {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.prize-summary img,
+.cover {
+  width: 80px;
+  height: 80px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+.reward {
+  min-width: 0;
+  max-width: 100%;
+}
+.reward pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 1rem;
+  border-radius: 8px;
+}
+.win-item,
+.win-banner__prize {
+  flex-wrap: wrap;
+}
+.admin-main > nav {
+  margin-bottom: 12px;
+}
+.admin-main .subpanel {
+  margin-bottom: 22px;
+}
+.admin-main .stage {
+  margin-top: 12px;
+}
+#reveal {
+  scroll-margin-top: 120px;
+}
+.stage {
+  text-align: center;
+  overflow: hidden;
+}
+.stage .form-actions {
+  justify-content: center;
+}
+.wheel,
+.game-grid,
+.cards,
+.scratch {
+  margin: 1rem auto;
+  width: min(100%, 330px);
+}
+.wheel svg {
+  width: 100%;
+  display: block;
+}
+.game-grid,
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.game-grid div,
+.cards button {
+  display: grid;
+  place-items: center;
+  min-height: 82px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  font-weight: bold;
+  background: var(--paper);
+  overflow-wrap: anywhere;
+  padding: 6px;
+  font-size: 14px;
+}
+.game-grid .lit {
+  background: #ffcf4a;
+  color: #16203a;
+  box-shadow: 0 0 16px #ffbd32;
+}
+.cards button {
+  background: repeating-linear-gradient(45deg, #283778 0 6px, #2f428a 6px 12px);
+  border: 4px double #ffda82;
+  color: #ffdf87;
+  aspect-ratio: 2/3;
+  cursor: pointer;
+  font-size: 28px;
+}
+.cards .turn {
+  animation: flip 0.8s ease;
+  font-size: 15px;
+}
+.scratch {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 300/116;
+  background: #ffe49f;
+  color: #221437;
+  border-radius: 15px;
+  overflow: hidden;
+}
+.scratch canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.giftbox {
+  width: 138px;
+  height: 106px;
+  margin: 5rem auto 2rem;
+  position: relative;
+  background: linear-gradient(90deg, #c3283b 40%, #ffc94a 40% 60%, #c3283b 60%);
+  border-radius: 6px 6px 18px 18px;
+}
+.giftbox div {
+  position: absolute;
+  top: -15px;
+  left: -7px;
+  width: 152px;
+  height: 34px;
+  line-height: 0;
+  font-size: 68px;
+  background: #f35346;
+  border-radius: 6px;
+  box-shadow: 0 5px #8119;
+}
+.running .giftbox {
+  animation: shake 0.2s 4;
+}
+.running .giftbox div {
+  animation: lid 0.5s 0.45s forwards;
+}
+.revealed {
+  font-weight: 800;
+  font-size: 1.6rem;
+  margin: 1rem 0;
+  animation: pop 0.45s ease-out;
+  overflow-wrap: anywhere;
+}
+@keyframes shake {
+  25% {
+    transform: rotate(-10deg);
+  }
+  75% {
+    transform: rotate(10deg);
+  }
+}
+@keyframes lid {
+  to {
+    transform: translateY(-70px) rotate(15deg);
+    opacity: 0;
+  }
+}
+@keyframes flip {
+  50% {
+    transform: rotateY(90deg);
+  }
+  100% {
+    transform: rotateY(0);
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(12px);
+    opacity: 0.4;
+  }
+}
+@keyframes pop {
+  from {
+    transform: scale(0.92);
+    opacity: 0.3;
+  }
+}
+@keyframes float {
+  from {
+    transform: translateY(-12px);
+  }
+}
+@media (min-width: 901px) {
+  [data-layout='reverse'] :is(.hero, .login-grid, .me-grid, .detail-grid) > :first-child {
+    order: 2;
+  }
+  [data-layout='reverse'] .detail-grid {
+    grid-template-columns: 320px minmax(0, 1fr);
+  }
+  [data-layout='reverse'] .hero {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  }
+  [data-layout='stack'] :is(.hero, .login-grid, .me-grid, .detail-grid) {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 840px;
+    margin-inline: auto;
+    gap: 28px;
+  }
+  [data-layout='stack'] .detail-side {
+    grid-row: 1;
+    position: static;
+  }
+  [data-layout='stack'] .hero h1 br {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .form-actions input {
+    min-width: 0;
+  }
+  .prize-summary {
+    flex-wrap: wrap;
+  }
+  .game-grid div {
+    font-size: 12px;
+  }
+  .reward {
+    width: 100%;
+  }
+  .stage {
+    padding: 14px;
+  }
+  .search-box {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+.theme-banner {
+  animation: var(--effect) 0.55s ease-out;
+}
+.app-shell[data-holiday] .site-header {
+  background: var(--ink);
+}
+.app-shell[data-holiday] .btn--primary:hover:not(:disabled) {
+  background: var(--orange);
+  filter: brightness(0.93);
+}

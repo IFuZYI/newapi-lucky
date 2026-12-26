@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useSite } from '../components/Layout';
+import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ApiError, api } from '../api';
+import { ApiError } from '../api';
 import { useAuth } from '../auth';
 import { useToast } from '../toast';
 
@@ -13,29 +14,11 @@ export function LoginPage() {
   const [show, setShow] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [newapiBaseUrl, setNewapiBaseUrl] = useState('https://api.catcat.top');
-
-  useEffect(() => {
-    api<{ newapiBaseUrl?: string }>('/api/health')
-      .then((data) => {
-        if (data.newapiBaseUrl) setNewapiBaseUrl(data.newapiBaseUrl);
-      })
-      .catch(() => {
-        // Keep the default link when the health endpoint is unavailable.
-      });
-  }, []);
-
-  const newapiHost = (() => {
-    try {
-      return new URL(newapiBaseUrl).host;
-    } catch {
-      return 'api.catcat.top';
-    }
-  })();
+  const { siteName, newapiBaseUrl } = useSite();
+  const newapiHost = newapiBaseUrl ? new URL(newapiBaseUrl).host : '';
 
   const requestedNext = params.get('next') || '/';
-  const next =
-    requestedNext.startsWith('/') && !requestedNext.startsWith('//') ? requestedNext : '/';
+  const next = requestedNext.startsWith('/') && !requestedNext.startsWith('//') ? requestedNext : '/';
 
   if (!loading && user) return <Navigate to={next} replace />;
 
@@ -61,27 +44,34 @@ export function LoginPage() {
   return (
     <div className="container page login-page">
       <div className="login-grid">
-        <section className="login-intro">
-          <h1>用你自己的 key 进来。</h1>
+        <section data-block="help" className="login-intro">
+          <h1>用 {siteName} <span>账号登录</span></h1>
           <p className="lead">
-            CATCAT 抽奖不单独注册账号。你在 New API 的账号就是这里的账号：服务端验证访问令牌后，以{' '}
-            <code>username</code> 与 <code>email</code> 识别你（未绑定邮箱也可以登录）。
+            使用已有的 {siteName} 账号即可参与抽奖，无需单独注册。验证访问令牌后，本站通过{' '}
+            <code>username</code> 和 <code>email</code> 识别你的账号。未绑定邮箱也可以登录。
           </p>
           <ol className="steps">
             <li>
-              <strong>打开 New API 面板</strong>
+              <strong>打开 {siteName} 面板</strong>
               <span>
-                前往{' '}
-                <a href={newapiBaseUrl} target="_blank" rel="noreferrer">
-                  {newapiHost}
-                </a>{' '}
-                并登录你的账号。
+                {newapiHost ? (
+                  <>
+                    前往{' '}
+                    <a href={newapiBaseUrl} target="_blank" rel="noreferrer">
+                      {newapiHost}
+                    </a>{' '}
+                    并登录你的账号。
+                  </>
+                ) : (
+                  '请先在账号面板中登录。'
+                )}
               </span>
             </li>
             <li>
               <strong>创建访问令牌</strong>
               <span>
-                进入个人设置 → 安全设置 → 访问令牌，勾选「个人资料」读取（<code>profile:read</code>）即可登录。
+                进入个人设置 → 安全设置 → 访问令牌，勾选「个人资料」读取（<code>profile:read</code>
+                ）即可登录。
               </span>
             </li>
             <li>
@@ -92,19 +82,19 @@ export function LoginPage() {
             </li>
           </ol>
           <p className="login-note">
-            令牌只随这次登录请求发送给本站服务端，用于向 New API 校验身份，不会保存、不会写日志。
+            本站仅在登录时使用令牌向 {siteName} 校验身份，不保存令牌，也不将其写入日志。
           </p>
         </section>
 
-        <section className="panel login-card ticket">
+        <section data-block="form" className="panel login-card ticket">
           <div className="ticket__top">
-            <span className="ticket__brand">CATCAT 抽奖</span>
+            <span className="ticket__brand">{siteName} 抽奖</span>
             <span className="login-card__tag">登录</span>
           </div>
           <h2>粘贴访问令牌</h2>
           <form onSubmit={submit} className="form">
             <label className="field">
-              <span>New API 访问令牌</span>
+              <span>{siteName} 访问令牌</span>
               <div className="input-with-action">
                 <input
                   type={show ? 'text' : 'password'}
@@ -115,14 +105,18 @@ export function LoginPage() {
                   spellCheck={false}
                   autoFocus
                 />
-                <button type="button" className="btn btn--ghost btn--sm" onClick={() => setShow((value) => !value)}>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setShow((value) => !value)}
+                >
                   {show ? '隐藏' : '显示'}
                 </button>
               </div>
             </label>
             {error ? (
               <p className="form-error" role="alert">
-                {error}
+                {error.replaceAll('New API', () => siteName)}
               </p>
             ) : null}
             <button type="submit" className="btn btn--primary btn--full" disabled={submitting}>

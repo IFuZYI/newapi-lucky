@@ -74,7 +74,7 @@ export function createApp({ config, db, verifyKey, clock = () => Date.now(), fet
   const verify = verifyKey ?? ((key) => verifyNewApiKey(key, config.newapiBaseUrl, fetchImpl));
   const loginLimiter = createRateLimiter({ ...config.loginRateLimit, clock });
 
-  app.use('/api', createApiRouter({ config, db, verifyKey: verify, clock, loginLimiter }));
+  app.use('/api', createApiRouter({ config, db, verifyKey: verify, clock, loginLimiter, fetchImpl }));
 
   app.use('/api', (_req, _res, next) => next(new AppError(404, 'not_found', '接口不存在')));
 

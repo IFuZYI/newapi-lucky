@@ -9,7 +9,7 @@ export function createMeRouter({ db }) {
 
   const listEntries = db.prepare(`
     SELECT e.id AS entry_id, e.joined_at,
-           l.id AS lottery_id, l.title, l.status, l.start_at, l.end_at,
+           l.id AS lottery_id, l.title, l.status,l.mode, l.start_at, l.end_at,
            w.prize_id, w.rank, p.name AS prize_name
     FROM entries e
     JOIN lotteries l ON l.id = e.lottery_id
@@ -21,7 +21,7 @@ export function createMeRouter({ db }) {
   const listWins = db.prepare(`
     SELECT w.prize_id, w.rank, w.drawn_at,
            p.name AS prize_name, p.description AS prize_description,
-           p.file_name, p.file_size, p.file_mime,
+           p.kind,(SELECT claimed_at FROM prize_claims WHERE winner_id=w.id) claimed_at, p.file_name, p.file_size, p.file_mime,
            l.id AS lottery_id, l.title AS lottery_title
     FROM winners w
     JOIN prizes p ON p.id = w.prize_id
@@ -36,14 +36,14 @@ export function createMeRouter({ db }) {
       lotteryId: row.lottery_id,
       lotteryTitle: row.title,
       lotteryStatus: row.status,
-      phase: computePhase(
-        { status: row.status, start_at: row.start_at, end_at: row.end_at },
-        req.now,
-      ),
+      phase: computePhase({ status: row.status, start_at: row.start_at, end_at: row.end_at }, req.now),
       joinedAt: iso(row.joined_at),
-      win: row.prize_id
-        ? { prizeId: row.prize_id, prizeName: row.prize_name, rank: row.rank }
-        : null,
+      result: row.prize_id
+        ? 'won'
+        : row.mode === 'instant' || row.status === 'drawn'
+          ? 'lost'
+          : 'pending',
+      win: row.prize_id ? { prizeId: row.prize_id, prizeName: row.prize_name, rank: row.rank } : null,
     }));
     res.json({ items });
   });
@@ -60,7 +60,9 @@ export function createMeRouter({ db }) {
       fileName: row.file_name,
       fileSize: row.file_size,
       fileMime: row.file_mime,
-      downloadUrl: `/api/prizes/${row.prize_id}/file`,
+      kind: row.kind,
+      claimedAt: iso(row.claimed_at),
+      downloadUrl: row.kind === 'file' ? `/api/prizes/${row.prize_id}/file` : null,
     }));
     res.json({ items });
   });

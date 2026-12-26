@@ -47,10 +47,7 @@ function parseNumericEnv(name, raw, { fallback, min, max, integer = false }) {
   if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
   const value = Number(raw);
   const valid =
-    Number.isFinite(value) &&
-    value >= min &&
-    value <= max &&
-    (!integer || Number.isInteger(value));
+    Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value));
   if (!valid) {
     throw new Error(`${name} 必须是 ${min} 到 ${max} 之间的${integer ? '整数' : '数字'}`);
   }
@@ -77,7 +74,7 @@ export function loadConfig(env = process.env) {
   }
 
   const port = parseNumericEnv('PORT', env.PORT, {
-    fallback: 8787,
+    fallback: 28080,
     min: 1,
     max: 65535,
     integer: true,
@@ -92,11 +89,12 @@ export function loadConfig(env = process.env) {
     min: 0.1,
     max: 2048,
   });
-  const loginRateLimitMax = parseNumericEnv(
-    'LOGIN_RATE_LIMIT_MAX',
-    env.LOGIN_RATE_LIMIT_MAX,
-    { fallback: 10, min: 1, max: 1_000_000, integer: true },
-  );
+  const loginRateLimitMax = parseNumericEnv('LOGIN_RATE_LIMIT_MAX', env.LOGIN_RATE_LIMIT_MAX, {
+    fallback: 10,
+    min: 1,
+    max: 1_000_000,
+    integer: true,
+  });
 
   return {
     port,

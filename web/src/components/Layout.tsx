@@ -1,10 +1,80 @@
+import { useEffect, useState } from 'react';
+import { useLocation, useOutletContext } from 'react-router-dom';
+import { api } from '../api';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { useToast } from '../toast';
 import { CatMark } from './CatMark';
 
+type Site = { siteName: string; newapiBaseUrl: string };
+
+export function useSite() {
+  return useOutletContext<Site>();
+}
+
 export function Layout() {
+  const [site, setSite] = useState<Site>({ siteName: '本站', newapiBaseUrl: '' });
+  const { siteName } = site;
+  useEffect(() => {
+    let active = true;
+    const update = () => {
+      api<Site>('/api/site').then((data) => {
+        if (active) setSite(data);
+      }).catch(() => {});
+    };
+    update();
+    const timer = window.setInterval(update, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+  useEffect(() => {
+    document.title = siteName + ' 抽奖';
+  }, [siteName]);
   const { user, logout } = useAuth();
+  const { pathname, search } = useLocation();
+  const admin = pathname.startsWith('/admin');
+  const [theme, set] = useState<{
+    id: string;
+    version: string;
+    layouts: Record<string, string>;
+    logo?: string;
+    banner?: string;
+    holiday?: string;
+  }>();
+  const lottery = pathname.match(/^\/lotteries\/(\d+)/)?.[1];
+  const requested = new URLSearchParams(search).get('preview');
+  const [previewId, previewTheme] = useState<string | null>(null);
+  useEffect(() => {
+    if (admin || !user?.isAdmin) previewTheme(null);
+    else if (requested) previewTheme(requested);
+  }, [admin, user?.isAdmin, requested]);
+  const preview = user?.isAdmin && !admin ? requested || previewId : null;
+  useEffect(() => {
+    set(undefined);
+    if (admin) return;
+    let active = true;
+    const params = new URLSearchParams();
+    if (lottery) params.set('lottery', lottery);
+    if (preview) params.set('preview', preview);
+    api<NonNullable<typeof theme>>('/api/themes/active?' + params)
+      .then((t) => {
+        if (active) set(t);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [admin, lottery, preview]);
+  const page = lottery
+    ? 'lottery'
+    : pathname === '/me'
+      ? 'profile'
+      : pathname === '/login'
+        ? 'login'
+        : 'home';
+  const skin = admin ? undefined : theme;
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -18,13 +88,31 @@ export function Layout() {
   };
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      data-page={page}
+      data-theme={skin?.id}
+      data-holiday={skin?.holiday}
+      data-layout={skin?.layouts?.[page]}
+    >
+      {skin && (
+        <link
+          rel="stylesheet"
+          href={`/api/themes/${skin.id}/styles.css?v=${skin.version}`}
+          onError={() => set(undefined)}
+        />
+      )}
+      {preview && user?.isAdmin && !admin && (
+        <div className="preview-bar">
+          主题预览 · {skin?.id} <Link to="/admin/themes">返回外观管理</Link>
+        </div>
+      )}
       <header className="site-header">
         <div className="container header__inner">
-          <Link to="/" className="brand" aria-label="CATCAT 抽奖首页">
-            <CatMark size={38} />
+          <Link to="/" className="brand" aria-label={siteName + ' 抽奖首页'}>
+            {skin?.logo ? <img height="38" alt="" src={skin.logo} /> : <CatMark size={38} />}
             <span className="brand__text">
-              <strong>CATCAT</strong>
+              <strong>{siteName}</strong>
               <span>抽奖</span>
             </span>
           </Link>
@@ -61,13 +149,14 @@ export function Layout() {
       </header>
 
       <main className="site-main">
-        <Outlet />
+        {skin?.banner && (page === 'home' || page === 'lottery') && <img className="theme-banner" alt="" src={skin.banner} />}
+        <Outlet context={site} />
       </main>
 
       <footer className="site-footer">
         <div className="container footer__inner">
-          <span>CATCAT 抽奖</span>
-          <span>New API 访问令牌登录 · 令牌不落库</span>
+          <span>{siteName} 抽奖</span>
+          <span>{siteName} 访问令牌登录 · 令牌不落库</span>
         </div>
       </footer>
     </div>

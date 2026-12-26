@@ -66,8 +66,9 @@ export function AdminLotteriesPage() {
       </div>
 
       <section className="panel">
-        <form className="search-form" onSubmit={submit}>
+        <form className="search-form lottery-search" onSubmit={submit}>
           <input
+            type="search"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);

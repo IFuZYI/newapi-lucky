@@ -12,7 +12,31 @@ export interface User {
   lastLoginAt: string | null;
 }
 
+export type Kind = 'file' | 'text' | 'code' | 'link';
+export const kindNames = { file: '文件', text: '共享文本', code: '独立兑换码', link: '领取链接' };
+export const modes = { manual: '手动开奖', timed: '定时开奖', full: '满员开奖', instant: '即抽即中' };
+export const games = {
+  classic: '经典抽奖',
+  wheel: '幸运转盘',
+  grid: '幸运九宫格',
+  scratch: '刮刮乐',
+  cards: '幸运翻牌',
+  box: '神秘宝箱',
+};
+export interface Options {
+  mode: keyof typeof modes;
+  game: keyof typeof games;
+  pool: 'fixed' | 'probability';
+  theme: string | null;
+  ruleHash: string | null;
+}
 export interface Prize {
+  kind: Kind;
+  codes?: number;
+  remaining: number;
+  cover: string;
+  level: string;
+  probability: number;
   id: number;
   lotteryId: number;
   name: string;
@@ -49,27 +73,41 @@ export interface ProofPrize {
   winnerEntryIds: number[];
 }
 
-export interface Proof {
-  version: number;
+interface ProofBase {
   algorithm: string;
   seed: string;
   seedCommitment: string;
   lotteryId: number;
   drawnAt: number | string;
+}
+export interface UnifiedProof extends ProofBase {
+  version: 1;
   entries: ProofEntry[];
   prizes: ProofPrize[];
 }
 
+export interface InstantProof extends ProofBase {
+  version: 2;
+  rules: {
+    pool: Options['pool'];
+    limit: number | null;
+    prizes: Pick<Prize, 'id' | 'quantity' | 'probability'>[];
+  };
+  entries: { entryId: number; prizeId: number | null }[];
+}
+export type Proof = UnifiedProof | InstantProof;
 export interface MyWin {
   prizeId: number;
   prizeName: string;
   prizeDescription: string;
   rank: number;
   drawnAt: string;
-  downloadUrl: string;
+  kind: Kind;
+  claimedAt?: string | null;
+  downloadUrl: string | null;
 }
 
-export interface LotterySummary {
+export interface LotterySummary extends Options {
   id: number;
   title: string;
   description: string;
@@ -85,7 +123,8 @@ export interface LotterySummary {
   drawnAt: string | null;
 }
 
-export interface LotteryDetail {
+export interface LotteryDetail extends Options {
+  result: 'won' | 'lost' | 'pending' | null;
   id: number;
   title: string;
   description: string;
@@ -110,6 +149,7 @@ export interface LotteryDetail {
 }
 
 export interface EntryItem {
+  result: 'won' | 'lost' | 'pending';
   entryId: number;
   lotteryId: number;
   lotteryTitle: string;
@@ -130,7 +170,9 @@ export interface WinItem {
   fileName: string;
   fileSize: number;
   fileMime: string;
-  downloadUrl: string;
+  kind: Kind;
+  claimedAt?: string | null;
+  downloadUrl: string | null;
 }
 
 export interface AdminLotterySummary extends LotterySummary {
@@ -195,6 +237,9 @@ export interface AuditItem {
 }
 
 export interface AdminStats {
+  pending: number;
+  inventory: number;
+  trend: { day: string; n: number }[];
   users: number;
   lotteries: number;
   entries: number;

@@ -1,3 +1,6 @@
+import { games, modes, kindNames } from '../types';
+import { Reveal } from '../components/Reveal';
+import { Reward } from '../components/Rewards';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, formatBytes, formatDate } from '../api';
@@ -16,6 +19,8 @@ export function LotteryDetailPage() {
   const [lottery, setLottery] = useState<LotteryDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [auto, autoPlay] = useState(false);
+  const [shown, show] = useState(false);
   const [joining, setJoining] = useState(false);
 
   const load = useCallback(async () => {
@@ -28,21 +33,37 @@ export function LotteryDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, user?.id]);
 
   useEffect(() => {
     setLoading(true);
+    autoPlay(false);
+    show(false);
     setLottery(null);
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!lottery || lottery.status !== 'published' || joining) return;
+    const interval = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [lottery, joining, load]);
   const join = async () => {
     if (!lottery) return;
     setJoining(true);
     try {
-      await api(`/api/lotteries/${lottery.id}/join`, { method: 'POST' });
-      toast.success('参与成功，祝你好运');
+      const joined = await api<{ result: string }>(`/api/lotteries/${lottery.id}/join`, {
+        method: 'POST',
+      });
+      if (joined.result !== 'pending') autoPlay(true);
+      else toast.success('参与成功，祝你好运');
       await load();
+      if (joined.result !== 'pending')
+        requestAnimationFrame(() =>
+          document.getElementById('reveal')?.scrollIntoView({ block: 'center' }),
+        );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '参与失败');
     } finally {
@@ -78,9 +99,9 @@ export function LotteryDetailPage() {
   }
 
   const totalPrizes = lottery.prizes.reduce((sum, prize) => sum + prize.quantity, 0);
-  const isFull =
-    lottery.maxParticipants !== null && lottery.entryCount >= lottery.maxParticipants;
+  const isFull = lottery.maxParticipants !== null && lottery.entryCount >= lottery.maxParticipants;
 
+  const decided = lottery.result === 'won' || lottery.result === 'lost';
   const renderAction = () => {
     if (!user) {
       const label =
@@ -95,13 +116,13 @@ export function LotteryDetailPage() {
         </Link>
       );
     }
-    if (lottery.phase === 'drawn') {
-      return lottery.myWins.length > 0 ? (
-        <div className="joined-badge joined-badge--win">🎉 你中奖了，奖品见上方</div>
-      ) : (
-        <div className="joined-badge joined-badge--lose">本场未中奖，下次再来</div>
+    if (decided)
+      return (
+        <a className="btn btn--primary" href="#reveal">
+          {shown ? '查看结果' : '揭晓结果'}
+        </a>
       );
-    }
+    if (lottery.phase === 'drawn') return <p>活动已结束，你未参与本场抽奖。</p>;
     if (lottery.myEntry) {
       return <div className="joined-badge">✓ 已参与，等待开奖</div>;
     }
@@ -113,7 +134,13 @@ export function LotteryDetailPage() {
           onClick={join}
           disabled={joining || isFull}
         >
-          {isFull ? '参与人数已满' : joining ? '正在参与…' : '参与抽奖'}
+          {isFull
+            ? '参与人数已满'
+            : joining
+              ? '正在参与…'
+              : lottery.mode === 'instant'
+                ? '立即抽奖'
+                : '参与抽奖'}
         </button>
       );
     }
@@ -141,6 +168,13 @@ export function LotteryDetailPage() {
           <Link to="/" className="back-link">
             ← 返回抽奖现场
           </Link>
+          <p>
+            {modes[lottery.mode]} · {games[lottery.game]}{' '}
+            {lottery.mode === 'instant' &&
+              (lottery.pool === 'fixed'
+                ? ' · 固定奖池，抽取后不放回'
+                : ' · 独立概率，发完的奖项转为未中奖')}
+          </p>
           <h1>{lottery.title}</h1>
           <p className="lead">{lottery.description || '管理员还没有填写描述。'}</p>
         </div>
@@ -151,8 +185,20 @@ export function LotteryDetailPage() {
 
       <div className="detail-grid">
         <div className="detail-main">
-          {lottery.myWins.length > 0 ? (
-            <section className="win-banner ticket">
+          {decided && (
+            <div data-block="reveal" id="reveal">
+              <Reveal
+                auto={auto}
+                key={lottery.id}
+                game={lottery.game}
+                prizes={lottery.prizes}
+                winner={lottery.myWins[0]?.prizeId}
+                complete={() => show(true)}
+              />
+            </div>
+          )}
+          {shown && lottery.myWins.length > 0 ? (
+            <section data-block="reward" className="win-banner ticket">
               <div className="ticket__top">
                 <span className="ticket__brand">中奖票根</span>
                 <span className="win-banner__tag">恭喜</span>
@@ -165,26 +211,14 @@ export function LotteryDetailPage() {
                       <strong>{win.prizeName}</strong>
                       <span className="muted">第 {win.rank} 位</span>
                     </div>
-                    <div className="win-banner__actions">
-                      <a
-                        className="btn btn--primary btn--sm"
-                        href={`${win.downloadUrl}?inline=1`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        查看奖品
-                      </a>
-                      <a className="btn btn--ghost btn--sm" href={`${win.downloadUrl}?download=1`}>
-                        下载
-                      </a>
-                    </div>
+                    <Reward id={win.prizeId} kind={win.kind} />
                   </div>
                 ))}
               </div>
             </section>
           ) : null}
 
-          <section className="panel">
+          <section data-block="prizes" className="panel">
             <div className="section-head">
               <h2>奖品</h2>
               <span className="muted">共 {totalPrizes} 份</span>
@@ -195,32 +229,23 @@ export function LotteryDetailPage() {
                 return (
                   <article key={prize.id} className="prize-card">
                     <div className="prize-card__head">
-                      <h3>{prize.name}</h3>
+                      <h3>
+                        {prize.level} {prize.name}
+                      </h3>
                       <span className="prize-card__qty">× {prize.quantity}</span>
                     </div>
                     {prize.description ? <p>{prize.description}</p> : null}
-                    <div className="prize-card__file">
-                      <span aria-hidden="true">🎁</span>
-                      <span className="prize-card__filename">{prize.fileName}</span>
-                      <span className="muted">{formatBytes(prize.fileSize)}</span>
-                    </div>
-                    {win ? (
-                      <div className="prize-card__win">
-                        <a
-                          className="btn btn--primary btn--sm"
-                          href={`/api/prizes/${prize.id}/file?inline=1`}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          查看奖品
-                        </a>
-                        <a className="btn btn--ghost btn--sm" href={`/api/prizes/${prize.id}/file?download=1`}>
-                          下载
-                        </a>
-                      </div>
-                    ) : (
-                      <span className="muted prize-card__hint">开奖后中奖者可查看文件</span>
-                    )}
+                    {prize.cover && <img className="cover" src={prize.cover} alt="" />}
+                    <p>
+                      {kindNames[prize.kind]} {prize.kind === 'file' && formatBytes(prize.fileSize)}
+                    </p>
+                    <p>
+                      剩余 {prize.remaining} 份{' '}
+                      {lottery.mode === 'instant' &&
+                        lottery.pool === 'probability' &&
+                        ` · ${prize.remaining ? prize.probability / 10000 : 0}%`}
+                    </p>
+                    {shown && win && <Reward id={prize.id} kind={win.kind} />}
                   </article>
                 );
               })}
@@ -228,14 +253,14 @@ export function LotteryDetailPage() {
           </section>
 
           {lottery.rules ? (
-            <section className="panel">
+            <section data-block="rules" className="panel">
               <h2>抽奖规则</h2>
               <p className="prose">{lottery.rules}</p>
             </section>
           ) : null}
 
           {lottery.phase === 'drawn' ? (
-            <section className="panel">
+            <section data-block="winners" className="panel">
               <div className="section-head">
                 <h2>中奖名单</h2>
                 <span className="muted">已开奖</span>
@@ -264,10 +289,12 @@ export function LotteryDetailPage() {
           ) : null}
 
           <ProofPanel
+            entryCount={lottery.entryCount}
+            ruleHash={lottery.ruleHash}
             proof={lottery.proof}
             seedCommitment={lottery.seedCommitment}
             lotteryId={lottery.id}
-            prizes={lottery.prizes.map((prize) => ({ id: prize.id, quantity: prize.quantity }))}
+            prizes={lottery.prizes}
             winnerEntries={lottery.winners.flatMap((group) =>
               group.winners.map((winner) => ({
                 prizeId: group.prizeId,
@@ -306,6 +333,9 @@ export function LotteryDetailPage() {
                 {lottery.maxParticipants !== null ? ` / ${lottery.maxParticipants}` : ''}
               </strong>
             </div>
+            {lottery.maxParticipants !== null && lottery.phase === 'open' && (
+              <p>剩余 {lottery.maxParticipants - lottery.entryCount} 个参与名额</p>
+            )}
             {renderAction()}
           </section>
         </aside>

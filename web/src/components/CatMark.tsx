@@ -5,7 +5,7 @@ export function CatMark({ size = 36 }: { size?: number }) {
       height={size}
       viewBox="0 0 64 64"
       role="img"
-      aria-label="CATCAT 猫头标志"
+      aria-label="猫头标志"
       className="cat-mark"
     >
       <rect width="64" height="64" rx="15" fill="currentColor" opacity="0.14" />

@@ -1,3 +1,4 @@
+import { Reward } from '../components/Rewards';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, formatBytes, formatDate } from '../api';
@@ -39,7 +40,9 @@ export function MePage() {
   return (
     <div className="container page">
       <section className="profile ticket">
-        <div className="profile__avatar">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</div>
+        <div className="profile__avatar">
+          {(user.displayName || user.username).slice(0, 1).toUpperCase()}
+        </div>
         <div className="profile__body">
           <h1>{user.displayName || user.username}</h1>
           <p className="muted">
@@ -64,15 +67,13 @@ export function MePage() {
         <ErrorBlock message={error} onRetry={load} />
       ) : (
         <div className="me-grid">
-          <section className="panel">
+          <section data-block="rewards" className="panel">
             <div className="section-head">
               <h2>我的奖品</h2>
               <span className="muted">{wins.length} 份</span>
             </div>
             {wins.length === 0 ? (
-              <EmptyBlock title="还没有中奖记录">
-                去首页看看正在进行的抽奖，参与后等待开奖。
-              </EmptyBlock>
+              <EmptyBlock title="还没有中奖记录">去首页看看正在进行的抽奖，参与后等待开奖。</EmptyBlock>
             ) : (
               <div className="win-list">
                 {wins.map((win) => (
@@ -86,30 +87,19 @@ export function MePage() {
                         · 第 {win.rank} 位 · 开奖于 {formatDate(win.drawnAt)}
                       </p>
                       {win.prizeDescription ? <p>{win.prizeDescription}</p> : null}
-                      <p className="muted win-item__file">
-                        🎁 {win.fileName} · {formatBytes(win.fileSize)}
+                      <p className="muted">
+                        {win.kind === 'file' && `${win.fileName} · ${formatBytes(win.fileSize)} · `}
+                        {win.claimedAt ? '首次领取 ' + formatDate(win.claimedAt) : '待领取'}
                       </p>
                     </div>
-                    <div className="win-item__actions">
-                      <a
-                        className="btn btn--primary btn--sm"
-                        href={`${win.downloadUrl}?inline=1`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        查看奖品
-                      </a>
-                      <a className="btn btn--ghost btn--sm" href={`${win.downloadUrl}?download=1`}>
-                        下载
-                      </a>
-                    </div>
+                    <Reward id={win.prizeId} kind={win.kind} />
                   </article>
                 ))}
               </div>
             )}
           </section>
 
-          <section className="panel">
+          <section data-block="entries" className="panel">
             <div className="section-head">
               <h2>我的参与</h2>
               <span className="muted">{entries.length} 场</span>
@@ -135,6 +125,8 @@ export function MePage() {
                     <div className="entry-item__status">
                       {entry.win ? (
                         <span className="win-tag">中奖 · {entry.win.prizeName}</span>
+                      ) : entry.result === 'lost' ? (
+                        <span>未中奖</span>
                       ) : (
                         <StatusStamp phase={entry.phase} />
                       )}

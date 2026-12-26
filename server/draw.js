@@ -47,14 +47,14 @@ export function drawWinners({ lotteryId, seed, entries, prizes }) {
       return a.entryId - b.entryId;
     });
 
-  const remaining = [...scored];
+  let cursor = 0;
   const allocations = [];
   const winners = [];
 
   for (const prize of prizes) {
     const winnerEntryIds = [];
-    for (let rank = 1; rank <= prize.quantity && remaining.length > 0; rank += 1) {
-      const picked = remaining.shift();
+    for (let rank = 1; rank <= prize.quantity && cursor < scored.length; rank += 1) {
+      const picked = scored[cursor++];
       winnerEntryIds.push(picked.entryId);
       winners.push({
         prizeId: prize.id,
@@ -83,10 +83,7 @@ export function verifyProof(proof, expected = {}) {
   if (expected.lotteryId !== undefined && proof.lotteryId !== expected.lotteryId) {
     return { ok: false, reason: 'lottery' };
   }
-  if (
-    expected.seedCommitment !== undefined &&
-    proof.seedCommitment !== expected.seedCommitment
-  ) {
+  if (expected.seedCommitment !== undefined && proof.seedCommitment !== expected.seedCommitment) {
     return { ok: false, reason: 'commitment_binding' };
   }
   if (commitmentOf(proof.seed) !== proof.seedCommitment) return { ok: false, reason: 'commitment' };
@@ -122,7 +119,8 @@ export function verifyProof(proof, expected = {}) {
   for (let i = 0; i < expectedPrizes.length; i += 1) {
     const a = expectedPrizes[i];
     const b = proof.prizes[i];
-    if (!b || a.prizeId !== b.prizeId || a.quantity !== b.quantity) return { ok: false, reason: 'prizes' };
+    if (!b || a.prizeId !== b.prizeId || a.quantity !== b.quantity)
+      return { ok: false, reason: 'prizes' };
     if (JSON.stringify(a.winnerEntryIds) !== JSON.stringify(b.winnerEntryIds)) {
       return { ok: false, reason: 'allocation' };
     }

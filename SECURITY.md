@@ -1,6 +1,6 @@
 # 安全说明（SECURITY）
 
-本文件记录 CATCAT 抽奖的安全检查结果、已实施的加固、残余风险和部署建议。
+本文件记录 NewAPI Lucky的安全检查结果、已实施的加固、残余风险和部署建议。
 
 ## 结论
 
@@ -29,6 +29,12 @@
 - 草稿/已取消抽奖不对公众开放；已发布/已开奖抽奖才可公开访问。
 - 公开接口不返回邮箱；管理员接口才返回邮箱。
 - 管理员身份在登录时快照；上游角色变化或白名单变更需重新登录生效（残余风险，见下文）。
+
+### 新增交付与外观功能
+
+- 文本、链接、兑换码和主题配置保存在数据库。请限制数据目录访问，保护备份。公开描述、封面及奖品名不应包含领取凭据。
+- 系统记录首次查看或请求下载的时间，不能确认用户是否实际使用兑换码或完成文件保存。
+- 导入包通过文件白名单及受限样式解析器校验，不运行第三方代码。选择可信的发布者，启用前检查配色、可读性和图片内容。
 
 ### 输入、SQL 与文件
 
@@ -96,5 +102,5 @@
   pnpm build
   pnpm --dir web exec tsc --noEmit
   pnpm audit --prod
-  curl -sI http://127.0.0.1:8787/ | grep -iE 'content-security-policy|x-frame|strict-transport|permissions-policy'
+  curl -sI http://127.0.0.1:28080/ | grep -iE 'content-security-policy|x-frame|strict-transport|permissions-policy'
   ```

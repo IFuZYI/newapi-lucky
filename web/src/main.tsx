@@ -5,6 +5,8 @@ import App from './App';
 import { AuthProvider } from './auth';
 import { ToastProvider } from './toast';
 import './styles.css';
+import './lucky.css';
+import './draft.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

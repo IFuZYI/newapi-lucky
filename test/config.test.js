@@ -8,10 +8,7 @@ import { loadConfig } from '../server/config.js';
 test('loadConfig rejects weak session secrets and insecure non-local upstream URLs', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catcat-config-'));
   try {
-    assert.throws(
-      () => loadConfig({ DATA_DIR: dir, SESSION_SECRET: 'too-short' }),
-      /SESSION_SECRET/,
-    );
+    assert.throws(() => loadConfig({ DATA_DIR: dir, SESSION_SECRET: 'too-short' }), /SESSION_SECRET/);
     assert.throws(
       () =>
         loadConfig({
@@ -27,6 +24,8 @@ test('loadConfig rejects weak session secrets and insecure non-local upstream UR
       SESSION_SECRET: 'x'.repeat(32),
       NEWAPI_BASE_URL: 'http://localhost:3000/',
     });
+    assert.equal(local.host, '0.0.0.0');
+    assert.equal(local.port, 28080);
     assert.equal(local.newapiBaseUrl, 'http://localhost:3000');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

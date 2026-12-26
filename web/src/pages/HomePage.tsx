@@ -1,3 +1,6 @@
+import { useSite } from '../components/Layout';
+import { modes, games } from '../types';
+import { Pagination } from '../components/Pagination';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, formatDate } from '../api';
@@ -17,10 +20,13 @@ const FILTERS = [
 ];
 
 export function HomePage() {
+  const { siteName } = useSite();
   const { user } = useAuth();
   const [items, setItems] = useState<LotterySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [search, query] = useState('');
+  const [page, setPage] = useState(1);
   const [filter, setFilter] = useState('all');
 
   const load = useCallback(async () => {
@@ -41,26 +47,32 @@ export function HomePage() {
   }, [load]);
 
   const filtered = useMemo(
-    () => (filter === 'all' ? items : items.filter((item) => item.phase === filter)),
-    [items, filter],
+    () =>
+      (filter === 'all' ? items : items.filter((item) => item.phase === filter)).filter((i) =>
+        (i.title + i.description).toLowerCase().includes(search.trim().toLowerCase()),
+      ),
+    [items, filter, search],
   );
 
   const featured = useMemo(
-    () => items.find((item) => item.phase === 'open') ?? items.find((item) => item.phase === 'upcoming') ?? null,
+    () =>
+      items.find((item) => item.phase === 'open') ??
+      items.find((item) => item.phase === 'upcoming') ??
+      null,
     [items],
   );
 
   return (
     <div className="container page">
       <section className="hero">
-        <div className="hero__copy">
+        <div data-block="intro" className="hero__copy">
           <h1>
             把好运，
             <br />
             装进票根。
           </h1>
           <p className="hero__lead">
-            用你的 New API 访问令牌登录，参与 CATCAT 发起的抽奖。开奖结果公开可验证，奖品以文件形式发放，中奖后随时查看。
+            用你的 {siteName} 访问令牌登录，参与抽奖。挑一场即抽即中的活动试试手气，或留下票根等待统一开奖。
           </p>
           <div className="hero__actions">
             {user ? (
@@ -84,13 +96,13 @@ export function HomePage() {
           </div>
         </div>
 
-        <div className="hero__ticket ticket ticket--hero">
+        <div data-block="featured" className="hero__ticket ticket ticket--hero">
           {featured ? (
             <>
               <div className="ticket__top">
                 <span className="ticket__brand">
                   <CatMark size={22} />
-                  CATCAT 抽奖
+                  {siteName} 抽奖
                 </span>
                 <StatusStamp phase={featured.phase} />
               </div>
@@ -136,15 +148,27 @@ export function HomePage() {
       <section id="lotteries" className="section">
         <div className="section-head section-head--wrap">
           <h2>抽奖现场</h2>
-          <div className="filters" role="tablist" aria-label="按状态筛选">
+          <input
+            className="search-box"
+            placeholder="搜索活动"
+            aria-label="搜索活动"
+            value={search}
+            onChange={(e) => {
+              query(e.target.value);
+              setPage(1);
+            }}
+          />
+          <div className="filters" role="group" aria-label="按状态筛选">
             {FILTERS.map((item) => (
               <button
                 key={item.key}
                 type="button"
-                role="tab"
-                aria-selected={filter === item.key}
+                aria-pressed={filter === item.key}
                 className={`filter ${filter === item.key ? 'filter--active' : ''}`}
-                onClick={() => setFilter(item.key)}
+                onClick={() => {
+                  setFilter(item.key);
+                  setPage(1);
+                }}
               >
                 {item.label}
               </button>
@@ -158,15 +182,21 @@ export function HomePage() {
           <ErrorBlock message={error} onRetry={load} />
         ) : filtered.length === 0 ? (
           <EmptyBlock title="这里暂时没有抽奖">
-            {filter === 'all' ? '等管理员发布第一场抽奖，票根就会出现在这里。' : '换一个筛选条件看看。'}
+            {search
+              ? '请尝试其他关键词。'
+              : filter === 'all'
+                ? '等管理员发布第一场抽奖，票根就会出现在这里。'
+                : '换一个筛选条件看看。'}
           </EmptyBlock>
         ) : (
           <div className="lottery-grid">
-            {filtered.map((item) => (
+            {filtered.slice((page - 1) * 9, page * 9).map((item) => (
               <article key={item.id} className="ticket lottery-card">
                 <div className="ticket__top">
                   <StatusStamp phase={item.phase} />
-                  <span className="ticket__id">NO. {String(item.id).padStart(4, '0')}</span>
+                  <span>
+                    {modes[item.mode]} · {games[item.game]}
+                  </span>
                 </div>
                 <h3 className="lottery-card__title">
                   <Link to={`/lotteries/${item.id}`}>{item.title}</Link>
@@ -198,6 +228,9 @@ export function HomePage() {
               </article>
             ))}
           </div>
+        )}
+        {filtered.length > 9 && (
+          <Pagination page={page} pageSize={9} total={filtered.length} onChange={setPage} />
         )}
       </section>
     </div>

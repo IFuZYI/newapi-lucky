@@ -17,6 +17,11 @@ export function computePhase(lottery, now) {
 export function lotteryBaseView(lottery, now) {
   return {
     id: lottery.id,
+    mode: lottery.mode,
+    pool: lottery.pool,
+    game: lottery.game,
+    theme: lottery.theme,
+    ruleHash: lottery.rule_hash,
     title: lottery.title,
     description: lottery.description,
     rules: lottery.rules,
@@ -36,6 +41,11 @@ export function lotteryBaseView(lottery, now) {
 export function lotterySummaryView(lottery, counts, now) {
   return {
     id: lottery.id,
+    mode: lottery.mode,
+    pool: lottery.pool,
+    game: lottery.game,
+    theme: lottery.theme,
+    ruleHash: lottery.rule_hash,
     title: lottery.title,
     description: lottery.description,
     status: lottery.status,
@@ -54,6 +64,11 @@ export function lotterySummaryView(lottery, counts, now) {
 export function prizeView(prize, { admin = false } = {}) {
   const view = {
     id: prize.id,
+    kind: prize.kind,
+    probability: prize.probability,
+    level: prize.level,
+    cover: prize.cover,
+    remaining: prize.remaining ?? prize.quantity,
     lotteryId: prize.lottery_id,
     name: prize.name,
     description: prize.description,
@@ -63,6 +78,9 @@ export function prizeView(prize, { admin = false } = {}) {
     fileSize: prize.file_size,
     fileMime: prize.file_mime,
   };
-  if (admin) view.fileSha256 = prize.file_sha256;
+  if (admin) {
+    view.fileSha256 = prize.file_sha256;
+    view.codes = prize.codes;
+  }
   return view;
 }

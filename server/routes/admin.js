@@ -7,13 +7,10 @@ import { AppError } from '../errors.js';
 import { clientIp, csrfProtection, requireAdmin, requireAuth } from '../auth.js';
 import { withTransaction } from '../db.js';
 import { writeAudit } from '../audit.js';
-import {
-  commitmentOf,
-  createSeed,
-  DRAW_ALGORITHM,
-  DRAW_VERSION,
-  drawWinners,
-} from '../draw.js';
+import { commitmentOf, createSeed } from '../draw.js';
+import { finish, stock, publishRules } from '../engine.js';
+import { fields, saveReward, addInventory } from '../rewards.js';
+import { themeExists } from '../themes.js';
 import { deleteUploadedFile, saveBufferToUpload } from '../files.js';
 import { iso, lotteryBaseView, prizeView } from '../views.js';
 import { parseId } from './lotteries.js';
@@ -37,7 +34,27 @@ const dateValue = z
     '时间格式无效或超出范围',
   );
 
+const options = {
+  mode: z.enum(['manual', 'timed', 'full', 'instant']).optional(),
+  pool: z.enum(['fixed', 'probability']).optional(),
+  game: z.enum(['classic', 'wheel', 'grid', 'scratch', 'cards', 'box']).optional(),
+  theme: z.string().max(50).nullable().optional(),
+};
+function setOptions(db, id, data) {
+  if (data.theme && !themeExists(db, data.theme)) throw new AppError(400, 'theme', '主题不存在');
+  db.prepare(
+    'UPDATE lotteries SET mode=coalesce(?,mode),pool=coalesce(?,pool),game=coalesce(?,game),theme=CASE WHEN ? THEN ? ELSE theme END WHERE id=?',
+  ).run(
+    data.mode ?? null,
+    data.pool ?? null,
+    data.game ?? null,
+    Number(data.theme !== undefined),
+    data.theme || null,
+    id,
+  );
+}
 const createLotterySchema = z.object({
+  ...options,
   title: z.string().trim().min(1, '请输入抽奖标题').max(120, '标题不能超过 120 个字符'),
   description: z.string().max(5000, '描述过长').optional().default(''),
   rules: z.string().max(5000, '规则过长').optional().default(''),
@@ -54,6 +71,7 @@ const createLotterySchema = z.object({
 });
 
 const patchLotterySchema = z.object({
+  ...options,
   title: z.string().trim().min(1, '请输入抽奖标题').max(120, '标题不能超过 120 个字符').optional(),
   description: z.string().max(5000, '描述过长').optional(),
   rules: z.string().max(5000, '规则过长').optional(),
@@ -69,13 +87,22 @@ const patchLotterySchema = z.object({
 });
 
 const prizeCreateSchema = z.object({
+  ...fields,
+  kind: z.enum(['file', 'text', 'link', 'code']).default('file'),
   name: z.string().trim().min(1, '请输入奖品名称').max(120, '奖品名称过长'),
   description: z.string().max(2000, '奖品描述过长').optional().default(''),
   quantity: z.coerce.number().int().min(1, '奖品数量至少为 1').max(10000, '奖品数量过大'),
-  sortOrder: z.coerce.number().int().min(0, '排序不能为负').max(100000, '排序过大').optional().default(0),
+  sortOrder: z.coerce
+    .number()
+    .int()
+    .min(0, '排序不能为负')
+    .max(100000, '排序过大')
+    .optional()
+    .default(0),
 });
 
 const prizePatchSchema = z.object({
+  ...fields,
   name: z.string().trim().min(1, '请输入奖品名称').max(120, '奖品名称过长').optional(),
   description: z.string().max(2000, '奖品描述过长').optional(),
   quantity: z.coerce.number().int().min(1, '奖品数量至少为 1').max(10000, '奖品数量过大').optional(),
@@ -88,10 +115,7 @@ const drawSchema = z.object({
 
 function pageParams(query) {
   const page = Math.max(1, Number.parseInt(String(query.page ?? ''), 10) || 1);
-  const pageSize = Math.min(
-    100,
-    Math.max(1, Number.parseInt(String(query.pageSize ?? ''), 10) || 20),
-  );
+  const pageSize = Math.min(100, Math.max(1, Number.parseInt(String(query.pageSize ?? ''), 10) || 20));
   return { page, pageSize, offset: (page - 1) * pageSize };
 }
 
@@ -130,16 +154,7 @@ export function createAdminRouter({ db, config }) {
     WHERE w.lottery_id = ?
     ORDER BY p.sort_order, p.id, w.rank
   `);
-  const listEntriesForDraw = db.prepare(
-    'SELECT id, user_id FROM entries WHERE lottery_id = ? ORDER BY id',
-  );
-  const listPrizesForDraw = db.prepare(
-    'SELECT id, quantity FROM prizes WHERE lottery_id = ? ORDER BY sort_order, id',
-  );
-  const insertWinner = db.prepare(
-    `INSERT INTO winners (lottery_id, prize_id, entry_id, user_id, rank, drawn_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  );
+  addInventory(router, db, upload);
   const insertPrize = db.prepare(
     `INSERT INTO prizes (lottery_id, name, description, quantity, sort_order, file_key, file_name, file_size, file_mime, file_sha256, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -202,6 +217,15 @@ export function createAdminRouter({ db, config }) {
         entries: count('entries'),
         winners: count('winners'),
         storageBytes: Number(storage),
+        pending: db.prepare("SELECT count(*) n FROM lotteries WHERE status='published'").get().n,
+        inventory: db
+          .prepare('SELECT coalesce(sum(quantity),0)-(SELECT count(*) FROM winners) n FROM prizes')
+          .get().n,
+        trend: db
+          .prepare(
+            "SELECT date(joined_at/1000,'unixepoch') day,count(*) n FROM entries WHERE joined_at>=? GROUP BY day ORDER BY day",
+          )
+          .all(req.now - 7 * 86400000),
         recentAudit,
       });
     } catch (error) {
@@ -229,9 +253,7 @@ export function createAdminRouter({ db, config }) {
       const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
       const { page, pageSize, offset } = pageParams(req.query);
 
-      const total = db
-        .prepare(`SELECT COUNT(*) AS n FROM lotteries l ${whereSql}`)
-        .get(...params).n;
+      const total = db.prepare(`SELECT COUNT(*) AS n FROM lotteries l ${whereSql}`).get(...params).n;
       const rows = db
         .prepare(
           `SELECT l.*, u.username AS created_by_username,
@@ -286,6 +308,7 @@ export function createAdminRouter({ db, config }) {
           now,
         );
         const id = Number(inserted.lastInsertRowid);
+        setOptions(db, id, parsed);
         writeAudit(db, {
           actorUserId: req.user.id,
           action: 'lottery.create',
@@ -308,9 +331,12 @@ export function createAdminRouter({ db, config }) {
       const id = parseId(req.params.id);
       const lottery = getLottery.get(id);
       if (!lottery) throw new AppError(404, 'not_found', '抽奖不存在');
-      const prizes = listPrizes.all(id);
+      const prizes = stock(db, id);
       const entryCount = countEntries.get(id).n;
-      const winners = lottery.status === 'drawn' ? mapWinnersFlat(listWinnersFlat.all(id)) : [];
+      const winners =
+        lottery.status === 'drawn' || lottery.mode === 'instant'
+          ? mapWinnersFlat(listWinnersFlat.all(id))
+          : [];
       const view = { ...lotteryBaseView(lottery, req.now), entryCount };
       if (lottery.status === 'drawn') view.seed = lottery.seed;
       res.json({
@@ -341,15 +367,14 @@ export function createAdminRouter({ db, config }) {
         startAt: parsed.startAt ?? lottery.start_at,
         endAt: parsed.endAt ?? lottery.end_at,
         maxParticipants:
-          parsed.maxParticipants !== undefined
-            ? parsed.maxParticipants
-            : lottery.max_participants,
+          parsed.maxParticipants !== undefined ? parsed.maxParticipants : lottery.max_participants,
       };
       if (next.startAt >= next.endAt) {
         throw new AppError(400, 'validation_error', '结束时间必须晚于开始时间');
       }
       const now = req.now;
       withTransaction(db, () => {
+        setOptions(db, id, parsed);
         updateLotteryFields.run(
           next.title,
           next.description,
@@ -376,6 +401,41 @@ export function createAdminRouter({ db, config }) {
     }
   });
 
+  router.post('/lotteries/:id/probabilities', (req, res) => {
+    const id = parseId(req.params.id);
+    const { items } = z
+      .object({
+        items: z
+          .array(
+            z.object({ id: z.number().int(), probability: z.number().int().positive().max(1000000) }),
+          )
+          .max(config.maxPrizesPerLottery),
+      })
+      .parse(req.body);
+    withTransaction(db, () => {
+      const l = getLottery.get(id),
+        prizes = listPrizes.all(id);
+      if (
+        l?.status !== 'draft' ||
+        l.mode !== 'instant' ||
+        l.pool !== 'probability' ||
+        prizes.length !== items.length ||
+        items.some((p, i) => p.id !== prizes[i].id) ||
+        items.reduce((n, p) => n + p.probability, 0) > 1000000
+      )
+        throw new AppError(409, 'probability', '请检查奖品和概率设置');
+      for (const p of items)
+        db.prepare('UPDATE prizes SET probability=? WHERE id=?').run(p.probability, p.id);
+      writeAudit(db, {
+        actorUserId: req.user.id,
+        action: 'lottery.probabilities',
+        targetType: 'lottery',
+        targetId: id,
+        now: req.now,
+      });
+    });
+    res.json({ ok: true });
+  });
   router.post('/lotteries/:id/publish', (req, res, next) => {
     try {
       const id = parseId(req.params.id);
@@ -384,12 +444,17 @@ export function createAdminRouter({ db, config }) {
       if (lottery.status !== 'draft') {
         throw new AppError(409, 'invalid_state', '只有草稿状态的抽奖可以发布');
       }
-      const prizes = listPrizes.all(id);
+      const prizes = stock(db, id);
       if (prizes.length === 0) {
         throw new AppError(409, 'no_prizes', '请先至少添加一个奖品');
       }
+      const hash = publishRules(lottery, prizes);
+      if (lottery.theme && !themeExists(db, lottery.theme))
+        throw new AppError(409, 'theme', '主题不存在');
       for (const prize of prizes) {
-        if (!fs.existsSync(path.join(config.uploadDir, prize.file_key))) {
+        if (prize.kind === 'code' && prize.codes < prize.quantity)
+          throw new AppError(409, 'stock', '兑换码库存不足');
+        if (prize.kind === 'file' && !fs.existsSync(path.join(config.uploadDir, prize.file_key))) {
           throw new AppError(409, 'missing_file', '奖品文件缺失，请重新上传');
         }
       }
@@ -399,8 +464,8 @@ export function createAdminRouter({ db, config }) {
       }
       withTransaction(db, () => {
         db.prepare(
-          `UPDATE lotteries SET status = 'published', published_at = ?, updated_at = ? WHERE id = ?`,
-        ).run(now, now, id);
+          `UPDATE lotteries SET status = 'published',rule_hash=?, published_at = ?, updated_at = ? WHERE id = ?`,
+        ).run(hash, now, now, id);
         writeAudit(db, {
           actorUserId: req.user.id,
           action: 'lottery.publish',
@@ -422,6 +487,8 @@ export function createAdminRouter({ db, config }) {
       const id = parseId(req.params.id);
       const lottery = getLottery.get(id);
       if (!lottery) throw new AppError(404, 'not_found', '抽奖不存在');
+      if (lottery.mode === 'instant' && countEntries.get(id).n)
+        throw new AppError(409, 'invalid_state', '已有参与记录，请提前结束');
       if (!['draft', 'published'].includes(lottery.status)) {
         throw new AppError(409, 'invalid_state', '该抽奖当前无法取消');
       }
@@ -486,14 +553,14 @@ export function createAdminRouter({ db, config }) {
       if (countPrizes.get(id).n >= config.maxPrizesPerLottery) {
         throw new AppError(409, 'too_many_prizes', `每场抽奖最多 ${config.maxPrizesPerLottery} 个奖品`);
       }
-      if (!req.file) throw new AppError(400, 'file_required', '请选择奖品文件');
       const parsed = parseOrThrow(prizeCreateSchema, req.body ?? {});
-      const saved = saveBufferToUpload(
-        req.file.buffer,
-        req.file.originalname,
-        req.file.mimetype,
-        config,
-      );
+      if (parsed.kind === 'file' && !req.file)
+        throw new AppError(400, 'file_required', '请选择奖品文件');
+      if (req.file && parsed.kind !== 'file')
+        throw new AppError(400, 'invalid_file', '此类型不支持附件');
+      const saved = req.file
+        ? saveBufferToUpload(req.file.buffer, req.file.originalname, req.file.mimetype, config)
+        : null;
       const now = req.now;
       let prize;
       try {
@@ -504,14 +571,15 @@ export function createAdminRouter({ db, config }) {
             parsed.description,
             parsed.quantity,
             parsed.sortOrder,
-            saved.fileKey,
-            saved.fileName,
-            saved.fileSize,
-            saved.fileMime,
-            saved.fileSha256,
+            saved?.fileKey ?? null,
+            saved?.fileName ?? null,
+            saved?.fileSize ?? null,
+            saved?.fileMime ?? null,
+            saved?.fileSha256 ?? null,
             now,
           );
           const prizeId = Number(inserted.lastInsertRowid);
+          saveReward(db, prizeId, parsed.kind, parsed);
           writeAudit(db, {
             actorUserId: req.user.id,
             action: 'prize.create',
@@ -524,7 +592,7 @@ export function createAdminRouter({ db, config }) {
           prize = getPrize.get(prizeId);
         });
       } catch (error) {
-        deleteUploadedFile(config, saved.fileKey);
+        if (saved) deleteUploadedFile(config, saved.fileKey);
         throw error;
       }
       res.status(201).json({ prize: prizeView(prize, { admin: true }) });
@@ -548,6 +616,7 @@ export function createAdminRouter({ db, config }) {
         throw new AppError(400, 'validation_error', '没有需要更新的内容');
       }
 
+      if (req.file && prize.kind !== 'file') throw new AppError(400, 'invalid_file', '此类型不支持附件');
       let saved = null;
       if (req.file) {
         saved = saveBufferToUpload(req.file.buffer, req.file.originalname, req.file.mimetype, config);
@@ -566,6 +635,7 @@ export function createAdminRouter({ db, config }) {
       const now = req.now;
       try {
         withTransaction(db, () => {
+          saveReward(db, id, prize.kind, parsed);
           updatePrize.run(
             next.name,
             next.description,
@@ -629,7 +699,7 @@ export function createAdminRouter({ db, config }) {
     }
   });
 
-  router.post('/lotteries/:id/draw', (req, res, next) => {
+  router.post(['/lotteries/:id/draw', '/lotteries/:id/finish'], (req, res, next) => {
     try {
       const id = parseId(req.params.id);
       const parsed = parseOrThrow(drawSchema, req.body ?? {});
@@ -646,60 +716,9 @@ export function createAdminRouter({ db, config }) {
           throw new AppError(409, 'not_ended', '抽奖尚未结束，如需提前开奖请确认强制开奖');
         }
 
-        const entries = listEntriesForDraw.all(id);
-        if (entries.length === 0) throw new AppError(409, 'no_entries', '无人参与，无法开奖');
-        const prizes = listPrizesForDraw.all(id);
-        if (prizes.length === 0) throw new AppError(409, 'no_prizes', '没有奖品，无法开奖');
-
-        const result = drawWinners({
-          lotteryId: id,
-          seed: lottery.seed,
-          entries: entries.map((entry) => ({ id: entry.id })),
-          prizes: prizes.map((prize) => ({ id: prize.id, quantity: prize.quantity })),
-        });
-
-        const builtProof = {
-          version: DRAW_VERSION,
-          algorithm: DRAW_ALGORITHM,
-          seed: lottery.seed,
-          seedCommitment: lottery.seed_commitment,
-          lotteryId: id,
-          drawnAt: now,
-          entries: result.entries,
-          prizes: result.allocations.map((allocation) => ({
-            prizeId: allocation.prizeId,
-            quantity: allocation.quantity,
-            winnerEntryIds: allocation.winnerEntryIds,
-          })),
-        };
-
-        const userByEntry = new Map(entries.map((entry) => [entry.id, entry.user_id]));
-        for (const winner of result.winners) {
-          insertWinner.run(
-            id,
-            winner.prizeId,
-            winner.entryId,
-            userByEntry.get(winner.entryId),
-            winner.rank,
-            now,
-          );
-        }
-
-        db.prepare(
-          `UPDATE lotteries SET status = 'drawn', drawn_at = ?, proof_json = ?, updated_at = ? WHERE id = ?`,
-        ).run(now, JSON.stringify(builtProof), now, id);
-
-        writeAudit(db, {
-          actorUserId: req.user.id,
-          action: 'lottery.draw',
-          targetType: 'lottery',
-          targetId: id,
-          detail: { winners: result.winners.length, forced: parsed.force },
-          ip: clientIp(req),
-          now,
-        });
-
-        return builtProof;
+        if ((lottery.mode === 'instant') !== req.path.endsWith('/finish'))
+          throw new AppError(409, 'invalid_state', '开奖方式不符');
+        return finish(db, lottery, now, req.user.id, parsed.force, clientIp(req));
       });
 
       const lottery = getLottery.get(id);
