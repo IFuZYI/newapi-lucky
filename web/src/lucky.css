@@ -66,6 +66,8 @@
   background: var(--surface);
   color: var(--ink);
 }
+[data-theme='midnight'] .steps li::before,
+[data-theme='midnight'] .btn--ink:hover:not(:disabled),
 [data-theme='midnight']
   :is(
     .stamp,
@@ -75,7 +77,8 @@
     .win-banner__tag,
     .verify-badge,
     .chip,
-    .steps__number
+    .nav a.active,
+    .user-chip__badge
   ) {
   color: #19213a;
   background: #ffdb87;

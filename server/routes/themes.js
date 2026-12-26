@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { z } from 'zod';
 import { requireAuth, requireAdmin, csrfProtection } from '../auth.js';
 import { writeAudit } from '../audit.js';
 import { withTransaction } from '../db.js';
@@ -76,8 +77,10 @@ export function registerThemes(router, db) {
       if (action === 'activate')
         db.prepare("INSERT OR REPLACE INTO site_settings VALUES('theme',?)").run(id);
       else if (action === 'settings') {
-        if (req.body?.reset) db.prepare('DELETE FROM theme_settings WHERE id=?').run(id);
-        else
+        if (req.body?.reset !== undefined) {
+          z.strictObject({ reset: z.literal(true) }).parse(req.body);
+          db.prepare('DELETE FROM theme_settings WHERE id=?').run(id);
+        } else
           db.prepare('INSERT OR REPLACE INTO theme_settings VALUES(?,?)').run(
             id,
             JSON.stringify(settings.parse(req.body)),

@@ -23,8 +23,8 @@ export function Wizard({
   select: (mode: keyof typeof modes) => void;
   detail: AdminLotteryDetail;
   step: number;
-  go: (step: number) => void;
-  refresh: () => Promise<unknown>;
+  go: (step: number, data?: AdminLotteryDetail) => void;
+  refresh: () => Promise<AdminLotteryDetail>;
   publish: () => void;
 }) {
   const { lottery: l, prizes } = detail;
@@ -102,8 +102,8 @@ export function Wizard({
             maxParticipants: limit ? Number(limit) : null,
           },
         });
-      await refresh();
-      go(target === 3 && !instant ? 4 : target);
+      const updated = await refresh();
+      go(target === 3 && !instant ? 4 : target, updated);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {

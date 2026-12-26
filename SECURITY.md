@@ -14,7 +14,7 @@
 ### 认证与会话
 
 - 登录只接受 New API 访问令牌（`nap_`），服务端调用固定上游 `GET /api/user/self` 校验；令牌不落库、不写日志、不回传前端。
-- 上游请求强制 HTTPS（仅 localhost 允许 HTTP）、10 秒超时、`redirect: 'error'`、响应体上限 1 MB。
+- 上游请求强制 HTTPS（仅 localhost 允许 HTTP）、身份校验 10 秒超时、站点信息 3 秒超时、`redirect: 'error'`、响应体上限 1 MB。
 - 上游返回 `status != 1` 的禁用账号会被拒绝登录。
 - 会话 ID 为 32 字节随机数，Cookie 使用 HMAC-SHA256 签名；`HttpOnly`、`SameSite=Lax`、`Path=/`；HTTPS 请求自动加 `Secure`。
 - 会话存数据库、服务端校验过期时间；登录时清理过期会话；退出删除当前会话。

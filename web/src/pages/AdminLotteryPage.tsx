@@ -1,5 +1,5 @@
 import { DraftFields, DraftSteps, type EditForm } from '../components/Draft';
-import { PrizeEditor, PrizeSummary, Reward } from '../components/Rewards';
+import { PrizeEditor, PrizeSummary, Reward, type PrizeEditorState } from '../components/Rewards';
 import { Wizard, type WizardNavigation } from '../components/Wizard';
 import { modes, games } from '../types';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -40,14 +40,47 @@ export function AdminLotteryPage() {
     maxParticipants: '',
   });
 
-  const [step, go] = useState(location.search.includes('step=prizes') ? 1 : 0);
+  const [step, setStep] = useState(location.search.includes('step=prizes') ? 1 : 0);
   const [mode, setMode] = useState<keyof typeof modes>('manual');
   const wizard = useRef<WizardNavigation>(null);
   const basics = useRef<HTMLFormElement>(null);
   const original = useRef<EditForm>(editForm);
+  const editingPrize = useRef<PrizeEditorState>(null);
+  const newPrize = useRef<PrizeEditorState>(null);
+  function canLeavePrizes(...editors: (PrizeEditorState | null)[]) {
+    if (editors.some((editor) => editor?.busy)) {
+      toast.error('正在处理奖品，请稍候');
+      return false;
+    }
+    return !editors.some((editor) => editor?.dirty) ||
+      window.confirm('奖品尚未保存。确定放弃修改吗？取消后可继续编辑并保存。');
+  }
+  function go(target: number, data = detail) {
+    if (target === 6 && data) {
+      const { lottery, prizes } = data;
+      const limit = lottery.maxParticipants ?? 0;
+      const instant = lottery.mode === 'instant';
+      if ((lottery.mode === 'full' && !limit) ||
+          (instant && lottery.pool === 'fixed' && limit < prizes.reduce((n, p) => n + p.quantity, 0))) {
+        toast.error('请先设置足够的参与名额');
+        return setStep(2);
+      }
+      if (instant && lottery.pool === 'probability' &&
+          (prizes.some((p) => p.probability <= 0) ||
+           prizes.reduce((n, p) => n + p.probability, 0) > 1000000)) {
+        toast.error('请先填写每个奖品的中奖概率，合计不能超过 100%');
+        return setStep(3);
+      }
+    }
+    setStep(target);
+  }
   function visit(target: number) {
     if (target === step || busy) return;
     if (wizard.current) return wizard.current.visit(target);
+    if (step === 1) {
+      if (!canLeavePrizes(editingPrize.current, newPrize.current)) return;
+      edit(null);
+    }
     if (step === 0 && original.current !== editForm) {
       if (basics.current?.reportValidity()) void saveEdit(target);
       return;
@@ -119,11 +152,12 @@ export function AdminLotteryPage() {
   );
 
   useEffect(() => {
+    if (!detail || detail.lottery.status === 'draft') return;
     const timer = window.setTimeout(() => {
       void loadParticipants(page, query);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [page, query, loadParticipants]);
+  }, [page, query, loadParticipants, detail]);
 
   const runConfirm = async () => {
     if (!confirm) return;
@@ -172,8 +206,7 @@ export function AdminLotteryPage() {
         },
       });
       toast.success('已保存修改');
-      await loadDetail();
-      go(target);
+      go(target, await loadDetail());
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '保存失败');
     } finally {
@@ -250,7 +283,6 @@ export function AdminLotteryPage() {
         );
         toast.success(`开奖完成，共 ${result.winners.length} 位中奖者`);
         await loadDetail();
-        await loadParticipants(page, query);
       },
     });
   };
@@ -323,7 +355,7 @@ export function AdminLotteryPage() {
               预览发布
             </button>
           ) : null}
-          {isPublished ? (
+          {isPublished && (lottery.mode === 'manual' || lottery.mode === 'instant' || lottery.phase === 'ended') ? (
             <button
               type="button"
               className="btn btn--primary"
@@ -353,6 +385,25 @@ export function AdminLotteryPage() {
               删除抽奖
             </button>
           ) : null}
+          {isPublished && (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await loadDetail();
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : '刷新失败');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              刷新活动
+            </button>
+          )}
           {isPublished || isDrawn ? (
             <Link className="btn btn--ghost" to={`/lotteries/${lottery.id}`}>
               查看公开页
@@ -451,8 +502,9 @@ export function AdminLotteryPage() {
               <div className="admin-prize-list">
                 {detail.prizes.map((prize) => (
                   <article key={prize.id} className="admin-prize">
-                    {editing === prize.id ? (
+                    {isDraft && editing === prize.id ? (
                       <PrizeEditor
+                        ref={editingPrize}
                         lotteryId={lottery.id}
                         prize={prize}
                         cancel={() => edit(null)}
@@ -468,7 +520,7 @@ export function AdminLotteryPage() {
                           {prize.kind !== 'code' && <Reward id={prize.id} kind={prize.kind} />}
                           {isDraft && (
                             <>
-                              <button className="btn btn--ghost" onClick={() => edit(prize.id)}>
+                              <button className="btn btn--ghost" onClick={() => canLeavePrizes(editingPrize.current) && edit(prize.id)}>
                                 编辑
                               </button>
                               <button
@@ -491,6 +543,7 @@ export function AdminLotteryPage() {
                 <div className={totalPrizes ? 'subpanel' : ''}>
                   {totalPrizes > 0 && <h3>继续添加奖品</h3>}
                   <PrizeEditor
+                    ref={newPrize}
                     lotteryId={lottery.id}
                     done={async () => {
                       await loadDetail(false);
@@ -499,7 +552,7 @@ export function AdminLotteryPage() {
                 </div>
                 {totalPrizes > 0 && (
                   <div className="draft-next">
-                    <button className="btn btn--primary" onClick={() => go(2)}>
+                    <button className="btn btn--primary" onClick={() => visit(2)}>
                       下一步，设置开奖方式
                     </button>
                   </div>
@@ -626,7 +679,9 @@ export function AdminLotteryPage() {
                                 位）
                               </span>
                             ) : (
-                              <span className="muted">未中奖</span>
+                              <span className="muted">
+                                {isDrawn || lottery.mode === 'instant' ? '未中奖' : isCancelled ? '已取消' : '待开奖'}
+                              </span>
                             )}
                           </td>
                         </tr>

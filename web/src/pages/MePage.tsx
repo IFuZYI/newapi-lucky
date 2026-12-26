@@ -35,6 +35,21 @@ export function MePage() {
     void load();
   }, [load]);
 
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    if (!refresh) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      api<{ items: WinItem[] }>('/api/me/wins', { signal: controller.signal })
+        .then(({ items }) => setWins(items))
+        .catch(() => { /* Keep the current rewards visible if the refresh fails. */ });
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [refresh]);
+
   if (!user) return null;
 
   return (
@@ -92,7 +107,11 @@ export function MePage() {
                         {win.claimedAt ? '首次领取 ' + formatDate(win.claimedAt) : '待领取'}
                       </p>
                     </div>
-                    <Reward id={win.prizeId} kind={win.kind} />
+                    <Reward
+                      id={win.prizeId}
+                      kind={win.kind}
+                      onClaim={() => setRefresh((n) => n + 1)}
+                    />
                   </article>
                 ))}
               </div>

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
-import { openDb, withTransaction } from '../server/db.js';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MIGRATIONS, openDb, withTransaction } from '../server/db.js';
 import { onJoin, stock, settleDue, publishRules } from '../server/engine.js';
 import { commitmentOf, verifyProof } from '../server/draw.js';
 import { saveReward, claim } from '../server/rewards.js';
@@ -125,6 +128,7 @@ for (const mode of ['timed', 'full'])
     assert.equal(verifyProof(JSON.parse(get().proof_json)).ok, true);
   });
 test('single column CSV validates rows and de-duplicates codes', () => {
+  assert.deepEqual(parseCodes('"code"\r\n"ABC123"', true).codes, ['ABC123']);
   assert.deepEqual(parseCodes('code\r\n"a,b"\r\nb\nb\nc,d\n', true), {
     codes: ['a,b', 'b'],
     invalid: [5],
@@ -175,3 +179,35 @@ test('custom theme keeps the specified lottery component order', async () => {
   assert.equal(theme.id, 'lagoon');
   assert.ok(stylesheet(theme).includes('[data-block="rules"]{order:3}'));
 });
+
+for (const keepFirst of [true, false]) {
+  test('v1 migration preserves deleted prize IDs with ' + (keepFirst ? 'one prize' : 'no prizes'), (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lucky-v1-'));
+    const path = join(dir, 'legacy.db');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const legacy = new DatabaseSync(path);
+    legacy.exec(MIGRATIONS[0].sql);
+    legacy.exec(`
+      CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+      INSERT INTO schema_migrations VALUES (1, 1);
+      INSERT INTO users(username,email,created_at,updated_at) VALUES('owner','',1,1);
+      INSERT INTO lotteries(title,start_at,end_at,seed,seed_commitment,created_by,created_at,updated_at)
+        VALUES('legacy',1,2,'','',1,1,1);
+      INSERT INTO prizes(lottery_id,name,quantity,file_key,file_name,file_size,file_mime,file_sha256,created_at)
+        VALUES(1,'a',1,'a','a',1,'text/plain','',1), (1,'b',1,'b','b',1,'text/plain','',1);
+      DELETE FROM prizes WHERE id=2;
+    `);
+    if (!keepFirst) legacy.exec('DELETE FROM prizes');
+    legacy.close();
+    const db = openDb(path);
+    try {
+      const { lastInsertRowid } = db.prepare(
+        "INSERT INTO prizes(lottery_id,name,quantity,created_at) VALUES(1,'new',1,1)",
+      ).run();
+      assert.equal(lastInsertRowid, 3);
+      assert.equal(db.prepare('SELECT count(*) n FROM prizes').get().n, keepFirst ? 2 : 1);
+    } finally {
+      db.close();
+    }
+  });
+}

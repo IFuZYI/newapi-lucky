@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseId } from './routes/lotteries.js';
 import { parseCodes } from '../shared/codes.js';
 import { AppError } from './errors.js';
 import { withTransaction } from './db.js';
@@ -52,7 +53,7 @@ export function saveReward(db, id, kind, data) {
 }
 export function addInventory(router, db, upload) {
   router.post('/prizes/:id/codes', upload.single('file'), (req, res) => {
-    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const id = parseId(req.params.id);
     const input = req.file ? req.file.buffer.toString('utf8') : z.string().parse(req.body?.codes);
     if (input.length > 900000) throw new AppError(400, 'size', '请分批导入');
     res.json(
@@ -84,7 +85,7 @@ export function addInventory(router, db, upload) {
     );
   });
   router.get('/prizes/:id/stock', (req, res) => {
-    const p = db.prepare('SELECT id,quantity,kind FROM prizes WHERE id=?').get(req.params.id);
+    const p = db.prepare('SELECT id,quantity,kind FROM prizes WHERE id=?').get(parseId(req.params.id));
     if (!p) throw new AppError(404, 'not_found', '奖品不存在');
     const total =
       p.kind === 'code'

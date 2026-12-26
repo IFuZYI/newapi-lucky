@@ -1,11 +1,16 @@
 import { FilePicker } from './FilePicker';
 import { DraftChoices } from './Draft';
-import { useState, useRef, useMemo, type FormEvent } from 'react';
+import { useState, useRef, useMemo, useImperativeHandle, type Ref, type FormEvent } from 'react';
 import { api, formatBytes } from '../api';
 import { kindNames, type Prize, type Kind } from '../types';
 import { useToast } from '../toast';
 import { parseCodes } from '../../../shared/codes.js';
-export function Reward({ id, kind, userId }: { id: number; kind: Kind; userId?: number }) {
+export function Reward({ id, kind, userId, onClaim }: {
+  id: number;
+  kind: Kind;
+  userId?: number;
+  onClaim?: () => void;
+}) {
   const [value, set] = useState('');
   const toast = useToast();
   const base = `/api/prizes/${id}`;
@@ -15,6 +20,7 @@ export function Reward({ id, kind, userId }: { id: number; kind: Kind; userId?: 
         (await api<{ content: string }>(base + '/content' + (userId ? '?userId=' + userId : '')))
           .content,
       );
+      onClaim?.();
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -26,11 +32,12 @@ export function Reward({ id, kind, userId }: { id: number; kind: Kind; userId?: 
           className="btn btn--primary btn--sm"
           target="_blank"
           rel="noreferrer"
+          onClick={onClaim}
           href={base + '/file?inline=1'}
         >
           查看奖品
         </a>
-        <a className="btn btn--ghost btn--sm" href={base + '/file?download=1'}>
+        <a className="btn btn--ghost btn--sm" onClick={onClaim} href={base + '/file?download=1'}>
           下载
         </a>
       </div>
@@ -68,12 +75,16 @@ export function Reward({ id, kind, userId }: { id: number; kind: Kind; userId?: 
     </button>
   );
 }
+export type PrizeEditorState = { busy: boolean; dirty: boolean };
+
 export function PrizeEditor({
+  ref,
   lotteryId,
   prize,
   done,
   cancel,
 }: {
+  ref?: Ref<PrizeEditorState>;
   lotteryId: number;
   prize?: Prize;
   done: () => Promise<void>;
@@ -83,8 +94,15 @@ export function PrizeEditor({
   const [kind, choose] = useState<Kind>(prize?.kind ?? 'file');
   const [codes, input] = useState('');
   const [csv, format] = useState(false);
-  const [quantity, count] = useState(String(prize?.quantity ?? 1));
+  const [quantities, setQuantities] = useState<Partial<Record<Kind, string>>>({});
+  const quantity = quantities[kind] ?? String(prize?.quantity ?? 1);
+  const [dirty, setDirty] = useState(false);
+  function count(value: string) {
+    setDirty(true);
+    setQuantities((prev) => ({ ...prev, [kind]: value }));
+  }
   const [busy, setBusy] = useState(false);
+  useImperativeHandle(ref, () => ({ busy, dirty }), [busy, dirty]);
   const coverInput = useRef<{ clear: () => void }>(null);
   const [cover, setCover] = useState(prize?.cover ?? '');
   const report = useMemo(() => parseCodes(codes, csv), [codes, csv]);
@@ -95,6 +113,7 @@ export function PrizeEditor({
   }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const form = e.currentTarget;
     const body = new FormData(form);
     if (!prize) body.set('kind', kind);
@@ -118,7 +137,8 @@ export function PrizeEditor({
       form.reset();
       input('');
       format(false);
-      count('1');
+      setQuantities({});
+      setDirty(false);
       setCover('');
       await done();
     } catch (e) {
@@ -128,7 +148,7 @@ export function PrizeEditor({
     }
   }
   return (
-    <form className="form" onSubmit={save}>
+    <form className="form" inert={busy} onChange={() => setDirty(true)} onSubmit={save}>
       <div className="form-grid">
         <label className="field">
           奖品名称
@@ -158,12 +178,7 @@ export function PrizeEditor({
             code: '每位中奖者获得一个码',
             link: '跳转至同一领取地址',
           }}
-          onChange={(next) => {
-            choose(next);
-            count('1');
-            input('');
-            format(false);
-          }}
+          onChange={choose}
         />
       )}
       <div className="form-grid">
@@ -180,7 +195,10 @@ export function PrizeEditor({
                   e.target.value = '';
                   return toast.error('封面过大');
                 }
+                setBusy(true);
                 const reader = new FileReader();
+                reader.onloadend = () => setBusy(false);
+                reader.onerror = () => toast.error('无法读取封面');
                 reader.onload = () => setCover(String(reader.result));
                 reader.readAsDataURL(f);
               }}
@@ -192,6 +210,7 @@ export function PrizeEditor({
               className="btn btn--ghost btn--sm"
               type="button"
               onClick={() => {
+                setDirty(true);
                 coverInput.current?.clear();
                 setCover('');
               }}
@@ -205,13 +224,14 @@ export function PrizeEditor({
           <textarea name="description" maxLength={2000} defaultValue={prize?.description} />
         </label>
       </div>
-      <div key={kind} className="form">
-        {kind === 'file' ? (
+      <div className="form">
+        <div hidden={kind !== 'file'}>
           <label className="field">
             {prize ? '替换 ' + prize.fileName : '拖入或选择文件'}
-            <FilePicker name="file" required={!prize} />
+            <FilePicker name="file" disabled={kind !== 'file'} required={!prize} />
           </label>
-        ) : kind === 'code' ? (
+        </div>
+        {kind === 'code' && (
           <>
             <label className="field">
               批量导入 TXT 或单列 CSV {prize ? '（追加库存）' : ''}
@@ -224,7 +244,14 @@ export function PrizeEditor({
                       e.target.value = '';
                       return toast.error('请分批导入');
                     }
-                    changeCodes(await f.text(), f.name.toLowerCase().endsWith('.csv'));
+                    setBusy(true);
+                    try {
+                      changeCodes(await f.text(), f.name.toLowerCase().endsWith('.csv'));
+                    } catch {
+                      toast.error('无法读取兑换码文件');
+                    } finally {
+                      setBusy(false);
+                    }
                   }
                 }}
               />
@@ -247,13 +274,16 @@ export function PrizeEditor({
               {prize ? '现有 ' + prize.codes + ' 条，保存时与库存去重' : ''}
             </p>
           </>
-        ) : (
-          <label className="field">
-            私密{kindNames[kind]}
-            {prize ? '（留空保留）' : ''}
-            <textarea name="content" required={!prize} rows={4} />
-          </label>
         )}
+        {(['text', 'link'] as const).map((type) => (
+          <div key={type} hidden={kind !== type}>
+            <label className="field">
+              私密{kindNames[type]}
+              {prize ? '（留空保留）' : ''}
+              <textarea name="content" disabled={kind !== type} required={!prize} rows={4} />
+            </label>
+          </div>
+        ))}
       </div>
       <div className="form-grid">
         <div className="field">

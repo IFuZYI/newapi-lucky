@@ -10,7 +10,8 @@ test('site name follows the configured upstream, caches and survives a failed re
   const ctx = makeTestContext({
     config: { newapiBaseUrl },
     clock: () => now,
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, options) => {
+      assert.equal(options.redirect, 'error');
       assert.equal(url, newapiBaseUrl + '/api/status');
       calls++;
       if (calls === 1) throw Error('offline');
@@ -29,4 +30,14 @@ test('site name follows the configured upstream, caches and survives a failed re
   await check('星河');
   now += 10_000;
   await check('新名称');
+});
+
+test('site lookup falls back to the configured host for oversized responses', async (t) => {
+  const ctx = makeTestContext({
+    config: { newapiBaseUrl: 'https://example.org/base' },
+    fetchImpl: async () => Response.json({ data: { system_name: 'A'.repeat(1024 * 1024) } }),
+  });
+  t.after(ctx.cleanup);
+  const { body } = await request(ctx.app).get('/api/site').expect(200);
+  assert.equal(body.siteName, 'example.org');
 });

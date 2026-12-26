@@ -712,6 +712,9 @@ export function createAdminRouter({ db, config }) {
         if (lottery.status !== 'published') {
           throw new AppError(409, 'invalid_state', '只有已发布的抽奖可以开奖');
         }
+        if (now < lottery.end_at && ['timed', 'full'].includes(lottery.mode)) {
+          throw new AppError(409, 'not_ended', '该活动将在截止或满足开奖条件后自动开奖');
+        }
         if (now < lottery.end_at && !parsed.force) {
           throw new AppError(409, 'not_ended', '抽奖尚未结束，如需提前开奖请确认强制开奖');
         }
@@ -822,7 +825,8 @@ export function createAdminRouter({ db, config }) {
             row.email,
             row.display_name,
             iso(row.joined_at),
-            row.prize_id ? '是' : '否',
+            row.prize_id ? '是' : lottery.status === 'cancelled' ? '已取消'
+              : lottery.status === 'drawn' || lottery.mode === 'instant' ? '否' : '待开奖',
             row.prize_name || '',
           ]),
         );

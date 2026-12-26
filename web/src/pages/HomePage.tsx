@@ -1,7 +1,7 @@
 import { useSite } from '../components/Layout';
 import { modes, games } from '../types';
 import { Pagination } from '../components/Pagination';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, formatDate } from '../api';
 import { useAuth } from '../auth';
@@ -29,38 +29,40 @@ export function HomePage() {
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState('all');
 
-  const load = useCallback(async () => {
+  const [total, setTotal] = useState(0);
+  const [featured, setFeatured] = useState<LotterySummary | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
     setError(null);
-    try {
-      const data = await api<{ items: LotterySummary[] }>('/api/lotteries');
-      setItems(data.items);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载抽奖列表失败');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const filtered = useMemo(
-    () =>
-      (filter === 'all' ? items : items.filter((item) => item.phase === filter)).filter((i) =>
-        (i.title + i.description).toLowerCase().includes(search.trim().toLowerCase()),
-      ),
-    [items, filter, search],
-  );
-
-  const featured = useMemo(
-    () =>
-      items.find((item) => item.phase === 'open') ??
-      items.find((item) => item.phase === 'upcoming') ??
-      null,
-    [items],
-  );
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          page: String(page), pageSize: '9', q: search.trim(), status: filter,
+        });
+        const data = await api<{ items: LotterySummary[]; total: number }>(
+          '/api/lotteries?' + params, { signal },
+        );
+        if (signal.aborted) return;
+        setItems(data.items);
+        setTotal(data.total);
+        if (page === 1 && !search.trim() && filter === 'all') {
+          setFeatured(data.items.find((item) => ['open', 'upcoming'].includes(item.phase)) ?? null);
+        }
+        if (page > 1 && !data.items.length) setPage(1);
+      } catch (err) {
+        if (!signal.aborted) setError(err instanceof Error ? err.message : '加载抽奖列表失败');
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }, search ? 180 : 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [page, search, filter, retry]);
 
   return (
     <div className="container page">
@@ -151,6 +153,7 @@ export function HomePage() {
           <input
             className="search-box"
             placeholder="搜索活动"
+            maxLength={120}
             aria-label="搜索活动"
             value={search}
             onChange={(e) => {
@@ -179,8 +182,8 @@ export function HomePage() {
         {loading ? (
           <LoadingBlock label="正在把票根摆出来…" />
         ) : error ? (
-          <ErrorBlock message={error} onRetry={load} />
-        ) : filtered.length === 0 ? (
+          <ErrorBlock message={error} onRetry={() => setRetry((n) => n + 1)} />
+        ) : items.length === 0 ? (
           <EmptyBlock title="这里暂时没有抽奖">
             {search
               ? '请尝试其他关键词。'
@@ -190,7 +193,7 @@ export function HomePage() {
           </EmptyBlock>
         ) : (
           <div className="lottery-grid">
-            {filtered.slice((page - 1) * 9, page * 9).map((item) => (
+            {items.map((item) => (
               <article key={item.id} className="ticket lottery-card">
                 <div className="ticket__top">
                   <StatusStamp phase={item.phase} />
@@ -229,8 +232,8 @@ export function HomePage() {
             ))}
           </div>
         )}
-        {filtered.length > 9 && (
-          <Pagination page={page} pageSize={9} total={filtered.length} onChange={setPage} />
+        {!loading && !error && total > 9 && (
+          <Pagination page={page} pageSize={9} total={total} onChange={setPage} />
         )}
       </section>
     </div>

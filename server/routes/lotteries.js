@@ -1,10 +1,19 @@
 import { onJoin, stock } from '../engine.js';
 import { Router } from 'express';
+import { z } from 'zod';
+
 import { AppError } from '../errors.js';
 import { clientIp, csrfProtection, requireAuth } from '../auth.js';
 import { withTransaction } from '../db.js';
 import { writeAudit } from '../audit.js';
 import { iso, lotteryBaseView, lotterySummaryView, prizeView } from '../views.js';
+
+const listQuery = z.object({
+  status: z.enum(['all', 'open', 'upcoming', 'ended', 'drawn']).default('all'),
+  q: z.string().trim().max(120).default(''),
+  page: z.coerce.number().int().min(1).max(10000000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(200),
+});
 
 export function parseId(raw) {
   const text = String(raw ?? '');
@@ -17,14 +26,26 @@ export function parseId(raw) {
 export function createLotteriesRouter({ db }) {
   const router = Router();
 
-  const listStmt = db.prepare(`
+  const filtered = `
+    WITH public AS (
+      SELECT *, CASE WHEN status='drawn' THEN 'drawn'
+        WHEN start_at > $now THEN 'upcoming'
+        WHEN end_at > $now THEN 'open' ELSE 'ended' END AS phase
+      FROM lotteries WHERE status IN ('published', 'drawn')
+    ), matches AS (
+      SELECT * FROM public WHERE ($status='all' OR phase=$status)
+        AND ($q='' OR instr(lower(title), lower($q)) OR instr(lower(description), lower($q)))
+    )`;
+  const listCount = db.prepare(filtered + ' SELECT count(*) AS total FROM matches');
+  const listStmt = db.prepare(filtered + `
     SELECT l.id,l.mode,l.pool,l.game,l.theme,l.rule_hash,l.title,l.description,l.status,l.start_at,l.end_at,l.max_participants,l.seed_commitment,l.created_at,l.drawn_at,
       (SELECT COUNT(*) FROM entries e WHERE e.lottery_id = l.id) AS entry_count,
       (SELECT COUNT(*) FROM prizes p WHERE p.lottery_id = l.id) AS prize_count,
       (SELECT COALESCE(SUM(p.quantity), 0) FROM prizes p WHERE p.lottery_id = l.id) AS total_prize_quantity
-    FROM lotteries l
-    WHERE l.status IN ('published', 'drawn')
-    ORDER BY l.created_at DESC, l.id DESC
+    FROM matches l
+    ORDER BY CASE phase WHEN 'open' THEN 0 WHEN 'upcoming' THEN 1 WHEN 'ended' THEN 2 ELSE 3 END,
+      l.created_at DESC, l.id DESC
+    LIMIT $limit OFFSET $offset
   `);
   const getLottery = db.prepare('SELECT * FROM lotteries WHERE id = ?');
   const countEntries = db.prepare('SELECT COUNT(*) AS n FROM entries WHERE lottery_id = ?');
@@ -58,13 +79,11 @@ export function createLotteriesRouter({ db }) {
 
   router.get('/', (req, res, next) => {
     try {
-      const allowed = new Set(['all', 'open', 'upcoming', 'ended', 'drawn']);
-      const statusFilter = req.query.status ? String(req.query.status) : 'all';
-      if (!allowed.has(statusFilter)) {
-        throw new AppError(400, 'validation_error', '无效的状态筛选');
-      }
-
-      let items = listStmt.all().map((row) =>
+      const { status, q, page, pageSize } = listQuery.parse(req.query);
+      const params = { status, q, now: req.now };
+      const { total } = listCount.get(params);
+      const rows = listStmt.all({ ...params, limit: pageSize, offset: (page - 1) * pageSize });
+      const items = rows.map((row) =>
         lotterySummaryView(
           row,
           {
@@ -75,16 +94,7 @@ export function createLotteriesRouter({ db }) {
           req.now,
         ),
       );
-      if (statusFilter !== 'all') items = items.filter((item) => item.phase === statusFilter);
-
-      const priority = { open: 0, upcoming: 1, ended: 2, drawn: 3 };
-      items.sort((a, b) => {
-        const diff = (priority[a.phase] ?? 9) - (priority[b.phase] ?? 9);
-        if (diff !== 0) return diff;
-        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
-      });
-
-      res.json({ items });
+      res.json({ items, total, page, pageSize });
     } catch (error) {
       next(error);
     }

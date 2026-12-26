@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 
-const MIGRATIONS = [
+export const MIGRATIONS = [
   {
     version: 1,
     sql: `
@@ -126,6 +126,10 @@ const MIGRATIONS = [
       );
       INSERT INTO new_prizes(id,lottery_id,name,description,quantity,sort_order,file_key,file_name,file_size,file_mime,file_sha256,created_at)
         SELECT id,lottery_id,name,description,quantity,sort_order,file_key,file_name,file_size,file_mime,file_sha256,created_at FROM prizes;
+      -- Keep deleted IDs reserved when rebuilding the AUTOINCREMENT table.
+      UPDATE sqlite_sequence SET seq = max(seq, coalesce((
+        SELECT seq FROM sqlite_sequence WHERE name='prizes'
+      ), 0)) WHERE name='new_prizes';
       DROP TABLE prizes;
       ALTER TABLE new_prizes RENAME TO prizes;
       CREATE INDEX idx_prizes_lottery ON prizes(lottery_id);

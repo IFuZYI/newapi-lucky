@@ -6,9 +6,9 @@ export function parseCodes(input, csv = false) {
     let code = line.trim();
     if (!code) return;
     if (csv) {
-      if (i === 0 && /^(code|兑换码)$/i.test(code)) return;
       if (/^"(?:[^"]|"")*"$/.test(code)) code = code.slice(1, -1).replaceAll('""', '"').trim();
       else if (/[,";\t]/.test(code)) return invalid.push(i + 1);
+      if (i === 0 && /^(code|兑换码)$/i.test(code)) return;
     }
     if (!code || code.length > 512 || /[\x00-\x1f\x7f]/.test(code)) invalid.push(i + 1);
     else if (codes.has(code)) duplicates++;

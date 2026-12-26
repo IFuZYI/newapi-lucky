@@ -14,7 +14,7 @@ export const settings = z.strictObject({
   font: z.enum(['serif', 'sans']),
   animation: z.enum(['rise', 'float', 'pop', 'none']),
 });
-const page = z.string().regex(/^layouts\/[a-z-]+\.json$/);
+const page = z.string().regex(/^layouts\/[a-z0-9_-]+\.json$/);
 const manifest = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
   version: z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/),
@@ -67,7 +67,7 @@ export async function readTheme(buffer) {
       if (e.isEncrypted() || ((e.externalFileAttributes >>> 16) & 0xf000) === 0xa000) throw Error();
       if (/^(assets|layouts|animations)\/$/.test(path) && !e.uncompressedSize) continue;
       if (
-        !/^(theme\.json|settings\.json|styles\.css|animations\/effects\.css|layouts\/[a-z-]+\.json|(?:assets\/)?[a-z0-9_-]+\.(?:png|jpe?g|webp))$/.test(
+        !/^(theme\.json|settings\.json|styles\.css|animations\/effects\.css|layouts\/[a-z0-9_-]+\.json|(?:assets\/)?[a-z0-9_-]+\.(?:png|jpe?g|webp))$/.test(
           path,
         ) ||
         files.has(path) ||

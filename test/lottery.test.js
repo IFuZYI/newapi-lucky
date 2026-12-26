@@ -912,7 +912,7 @@ test('instant joins are idempotent, awards private and redeemable before close',
     .expect(201);
   await post(`lotteries/${id}/publish`).expect(409);
   await post(`prizes/${prize.id}/codes`)
-    .attach('file', Buffer.from('code\nsecret-two\nsecret-two'), 'batch.csv')
+    .attach('file', Buffer.from('"兑换码"\n"secret-two"\nsecret-two'), 'batch.csv')
     .expect(200);
   await post(`lotteries/${id}/publish`).expect(200);
   const join = (u) => u.agent.post(`/api/lotteries/${id}/join`).set('X-CSRF-Token', u.csrf);
@@ -960,4 +960,46 @@ test('theme package install, preview, activation and removal are isolated', asyn
   await remove().expect(409);
   await activate('classic').expect(200);
   await remove().expect(200);
+});
+
+for (const mode of ['timed', 'full']) {
+  test(mode + ' cannot be drawn early by an administrator', async (t) => {
+    const ctx = makeTestContext();
+    t.after(ctx.cleanup);
+    const { admin, id } = await setupPublished(ctx, {}, { mode, maxParticipants: 100 });
+    await draw(admin.agent, admin.csrf, id, { force: true }).expect(409);
+    assert.equal(ctx.db.prepare('SELECT status FROM lotteries WHERE id=?').get(id).status, 'published');
+  });
+}
+
+test('public list filters and sorts before paging with a maximum of 200 results', async (t) => {
+  const ctx = makeTestContext();
+  t.after(ctx.cleanup);
+  const { user } = await authed(ctx.app, 'nap_admin');
+  const add = ctx.db.prepare(
+    "INSERT INTO lotteries(title,status,start_at,end_at,seed,seed_commitment,created_by,created_at,updated_at) VALUES(?,'published',0,?,'','',?,?,1)",
+  );
+  add.run('First', Date.now() + 100000, user.id, 1);
+  for (let i = 2; i <= 201; i++) add.run('Past-' + i, 1, user.id, i);
+  const list = (query) => request(ctx.app).get('/api/lotteries').query(query);
+  const { body } = await list({}).expect(200);
+  assert.equal(body.total, 201);
+  assert.equal(body.items.length, 200);
+  assert.equal(body.items[0].title, 'First');
+  const last = await list({ page: 2 }).expect(200);
+  assert.deepEqual(last.body.items.map((item) => item.title), ['Past-2']);
+  const found = await list({ status: 'ended', q: 'past-2', pageSize: 1 }).expect(200);
+  assert.equal(found.body.total, 13);
+  assert.equal(found.body.items[0].title, 'Past-201');
+  await list({ pageSize: 201 }).expect(400);
+});
+
+test('theme reset must be an explicit boolean true', async (t) => {
+  const ctx = makeTestContext();
+  t.after(ctx.cleanup);
+  const { agent, csrf } = await authed(ctx.app, 'nap_admin');
+  const reset = (value) => agent.post('/api/admin/themes/classic/settings')
+    .set('X-CSRF-Token', csrf).send({ reset: value });
+  await reset('false').expect(400);
+  await reset(true).expect(200);
 });
