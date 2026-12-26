@@ -4,6 +4,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const DEFAULT_PORT = 3000;
+const EXAMPLE_UPSTREAM = 'https://api.example.com';
+
+export function isExampleUpstream(baseUrl) {
+  return new URL(baseUrl).hostname === new URL(EXAMPLE_UPSTREAM).hostname;
+}
 
 function splitList(value) {
   return String(value || '')
@@ -74,7 +80,7 @@ export function loadConfig(env = process.env) {
   }
 
   const port = parseNumericEnv('PORT', env.PORT, {
-    fallback: 28080,
+    fallback: DEFAULT_PORT,
     min: 1,
     max: 65535,
     integer: true,
@@ -99,7 +105,7 @@ export function loadConfig(env = process.env) {
   return {
     port,
     host: env.HOST || '0.0.0.0',
-    newapiBaseUrl: validateNewApiBaseUrl(env.NEWAPI_BASE_URL || 'https://api.catcat.top'),
+    newapiBaseUrl: validateNewApiBaseUrl(env.NEWAPI_BASE_URL?.trim() || EXAMPLE_UPSTREAM),
     dataDir,
     uploadDir,
     dbPath: path.join(dataDir, 'catcat.db'),

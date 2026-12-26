@@ -6,7 +6,7 @@ import { useAuth } from '../auth';
 import { useToast } from '../toast';
 import { CatMark } from './CatMark';
 
-type Site = { siteName: string; newapiBaseUrl: string };
+type Site = { siteName: string; newapiBaseUrl: string; configured?: boolean };
 
 export function useSite() {
   return useOutletContext<Site>();

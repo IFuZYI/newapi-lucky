@@ -1,8 +1,8 @@
 # NewAPI Lucky
 
-站点名称跟随 `NEWAPI_BASE_URL` 指向的 New API 实例。服务端从 `/api/status` 读取 `data.system_name`，缓存一分钟。上游暂时不可用时沿用最近一次成功读取的名称，首次读取失败时显示上游域名。
+配置上游后，站点名称跟随 `NEWAPI_BASE_URL` 指向的 New API 实例。服务端从 `/api/status` 读取 `data.system_name`，缓存一分钟。上游暂时不可用时沿用最近一次成功读取的名称，首次读取失败时显示上游域名。
 
-使用 New API 令牌登录，支持统一开奖和即抽即中。管理员可以发放共享文本、文件、链接和独立兑换码，安装前台主题，配置六种互动揭晓方式。默认监听 `0.0.0.0:28080`。
+使用 New API 令牌登录，支持统一开奖和即抽即中。管理员可以发放共享文本、文件、链接和独立兑换码，安装前台主题，配置六种互动揭晓方式。默认监听 `0.0.0.0:3000`。
 
 ## 功能
 
@@ -26,17 +26,28 @@
 pnpm install
 pnpm install:web
 
-# 2. 可选：复制并修改环境变量
-cp .env.example .env
+# 2. 首次部署时创建配置文件，保留已有配置
+cp -n .env.example .env
+```
 
+编辑 `.env`，将 `NEWAPI_BASE_URL` 替换为你自己的 New API 实例根地址。也可以直接在部署环境中设置同名变量。默认配置如下。
+
+```dotenv
+PORT=3000
+NEWAPI_BASE_URL=https://api.example.com
+```
+
+`https://api.example.com` 仅为占位地址。保留该值时可以浏览公开页面，登录页会提示管理员完成配置，服务端不会向示例域名发送请求。填写实际地址时使用 HTTPS，本地开发可以使用 `http://127.0.0.1:8080`。请勿在地址末尾追加 `/api` 或 `/api/user/self`。
+
+```bash
 # 3. 构建前端并启动
 pnpm build
 pnpm start
 ```
 
-访问 `http://localhost:28080`。
+访问 `http://localhost:3000`。
 
-开发模式（后端 28080 + Vite 5173，Vite 代理 `/api` 到后端）：
+开发模式下访问 `http://localhost:5173`。Vite 将 `/api` 请求代理到本机后端，端口跟随 `PORT`，默认为 `3000`。
 
 ```bash
 pnpm dev
@@ -69,7 +80,7 @@ pnpm dev
 
 ## 旧版升级
 
-停服并备份整个 `DATA_DIR` 后安装后端和前端依赖，重新构建并启动。确认旧的 `.env` 中没有覆盖新端口的配置。首次启动自动执行 SQLite v2 迁移，历史活动保留手动开奖方式，历史文件、下载地址、中奖关系和证明不变。回退程序时同步还原备份。部署时保留 `shared/` 与 `web/public/themes/`。文本、兑换码、链接和用户数据保存在 SQLite 中，备份需按敏感数据保管。
+停服并备份整个 `DATA_DIR` 后安装后端和前端依赖，重新构建并启动。升级前检查 `PORT` 和 `NEWAPI_BASE_URL`。如旧部署依赖内置默认值，请显式填写原监听端口和实际的 New API 地址。如改用默认端口 `3000`，请同步更新反向代理或端口映射。首次启动自动执行 SQLite v2 迁移，历史活动保留手动开奖方式，历史文件、下载地址、中奖关系和证明不变。回退程序时同步还原备份。部署时保留 `shared/` 与 `web/public/themes/`。文本、兑换码、链接和用户数据保存在 SQLite 中，备份需按敏感数据保管。
 
 ## 即时开奖复核（证明 v2）
 
@@ -94,9 +105,9 @@ pnpm dev
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PORT` | `28080` | 监听端口 |
+| `PORT` | `3000` | 监听端口 |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `NEWAPI_BASE_URL` | `https://api.catcat.top` | New API 上游地址 |
+| `NEWAPI_BASE_URL` | `https://api.example.com` | 示例地址，启用登录前请替换为实际的 New API 实例根地址 |
 | `DATA_DIR` | `./data` | SQLite、上传文件、会话密钥目录 |
 | `SESSION_SECRET` | 自动生成 | 会话 Cookie HMAC 密钥；缺省写入 `data/.session-secret` |
 | `ADMIN_USERNAMES` | 空 | 额外管理员用户名白名单（逗号分隔） |
@@ -107,7 +118,7 @@ pnpm dev
 | `SESSION_TTL_DAYS` | `7` | 会话有效期（天） |
 | `LOGIN_RATE_LIMIT_MAX` | `10` | 每 IP 每 5 分钟登录尝试上限 |
 
-`pnpm start` 会自动读取项目根目录的 `.env`（如果存在）。
+`pnpm start` 和 `pnpm dev` 启动的后端会读取项目根目录的 `.env`，同名系统环境变量优先。修改配置后请重启服务。
 
 ## 测试
 

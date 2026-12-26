@@ -1,18 +1,19 @@
 # 安全说明（SECURITY）
 
-本文件记录 NewAPI Lucky的安全检查结果、已实施的加固、残余风险和部署建议。
+本文件记录 NewAPI Lucky 的安全检查结果、已实施的加固、残余风险和部署建议。
 
 ## 结论
 
 - 未发现可直接未授权访问、越权、SQL 注入、XSS、路径穿越或文件越权读取的高危问题。
 - `pnpm audit --prod`（根项目与 `web/`）未发现已知漏洞。
 - 本轮检查后已追加多项纵深防御加固，见下文「本轮加固清单」。
-- 自动化测试：`pnpm test` 共 47 项，全部通过。
+- 运行 `pnpm test` 检查当前版本的自动化测试结果。
 
 ## 已实施的防护
 
 ### 认证与会话
 
+- 部署时请将 `NEWAPI_BASE_URL` 设为受信任的 New API 实例地址。默认示例地址 `https://api.example.com` 不接收站点查询或登录令牌。
 - 登录只接受 New API 访问令牌（`nap_`），服务端调用固定上游 `GET /api/user/self` 校验；令牌不落库、不写日志、不回传前端。
 - 上游请求强制 HTTPS（仅 localhost 允许 HTTP）、身份校验 10 秒超时、站点信息 3 秒超时、`redirect: 'error'`、响应体上限 1 MB。
 - 上游返回 `status != 1` 的禁用账号会被拒绝登录。
@@ -102,5 +103,5 @@
   pnpm build
   pnpm --dir web exec tsc --noEmit
   pnpm audit --prod
-  curl -sI http://127.0.0.1:28080/ | grep -iE 'content-security-policy|x-frame|strict-transport|permissions-policy'
+  curl -sI http://127.0.0.1:3000/ | grep -iE 'content-security-policy|x-frame|strict-transport|permissions-policy'
   ```

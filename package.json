@@ -1,9 +1,9 @@
 {
-  "name": "catcat-lottery",
+  "name": "newapi-lucky",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "CATCAT 抽奖 — New API access-token login raffle system",
+  "description": "NewAPI Lucky — 使用 New API 访问令牌登录的抽奖系统",
   "engines": {
     "node": ">=22.13.0"
   },

@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import request from 'supertest';
+import { createApp } from '../server/app.js';
 import { makeTestContext } from './helpers.js';
+
+test('the example upstream receives neither status lookups nor login tokens', async (t) => {
+  const ctx = makeTestContext();
+  t.after(ctx.cleanup);
+  let calls = 0;
+  const app = createApp({
+    config: ctx.config,
+    db: ctx.db,
+    fetchImpl: async () => {
+      calls++;
+      throw new Error('unexpected upstream request');
+    },
+  });
+  await request(app).get('/api/site').expect(200, {
+    siteName: '本站', newapiBaseUrl: '', configured: false,
+  });
+  const res = await request(app).post('/api/auth/login').send({ key: 'nap_example' }).expect(503);
+  assert.equal(res.body.error.code, 'upstream_not_configured');
+  assert.equal(calls, 0);
+});
 
 test('site name follows the configured upstream, caches and survives a failed refresh', async (t) => {
   let now = 1000;

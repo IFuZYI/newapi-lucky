@@ -3,7 +3,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parseEnv } from 'node:util';
 import { loadConfig } from '../server/config.js';
+
+test('template and runtime use the same portable defaults', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lucky-config-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const example = parseEnv(fs.readFileSync(new URL('../.env.example', import.meta.url), 'utf8'));
+  assert.equal(example.PORT, '3000');
+  assert.equal(example.NEWAPI_BASE_URL, 'https://api.example.com');
+  for (const env of [{}, example, { PORT: '', NEWAPI_BASE_URL: '' }]) {
+    const config = loadConfig({ ...env, DATA_DIR: dir });
+    assert.equal(config.port, 3000);
+    assert.equal(config.newapiBaseUrl, 'https://api.example.com');
+  }
+});
 
 test('loadConfig rejects weak session secrets and insecure non-local upstream URLs', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catcat-config-'));
@@ -25,7 +39,7 @@ test('loadConfig rejects weak session secrets and insecure non-local upstream UR
       NEWAPI_BASE_URL: 'http://localhost:3000/',
     });
     assert.equal(local.host, '0.0.0.0');
-    assert.equal(local.port, 28080);
+    assert.equal(local.port, 3000);
     assert.equal(local.newapiBaseUrl, 'http://localhost:3000');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

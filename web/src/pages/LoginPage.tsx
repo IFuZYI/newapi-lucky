@@ -14,13 +14,23 @@ export function LoginPage() {
   const [show, setShow] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { siteName, newapiBaseUrl } = useSite();
+  const { siteName, newapiBaseUrl, configured } = useSite();
   const newapiHost = newapiBaseUrl ? new URL(newapiBaseUrl).host : '';
 
   const requestedNext = params.get('next') || '/';
   const next = requestedNext.startsWith('/') && !requestedNext.startsWith('//') ? requestedNext : '/';
 
   if (!loading && user) return <Navigate to={next} replace />;
+  if (configured === false) {
+    return (
+      <div className="container page">
+        <section className="panel">
+          <h1>登录服务尚未配置</h1>
+          <p>请管理员在部署环境中设置 <code>NEWAPI_BASE_URL</code> 并重启服务。</p>
+        </section>
+      </div>
+    );
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

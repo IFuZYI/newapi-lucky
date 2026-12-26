@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { AppError } from './errors.js';
+import { isExampleUpstream } from './config.js';
 import { createAuthMiddleware, createRateLimiter, verifyNewApiKey } from './auth.js';
 import { createApiRouter } from './routes/index.js';
 
@@ -71,7 +72,12 @@ export function createApp({ config, db, verifyKey, clock = () => Date.now(), fet
   app.use(express.json({ limit: '1mb' }));
   app.use(createAuthMiddleware({ db, config, clock }));
 
-  const verify = verifyKey ?? ((key) => verifyNewApiKey(key, config.newapiBaseUrl, fetchImpl));
+  const verify = verifyKey ?? ((key) => {
+    if (isExampleUpstream(config.newapiBaseUrl)) {
+      throw new AppError(503, 'upstream_not_configured', '请联系管理员配置 NEWAPI_BASE_URL 后再登录');
+    }
+    return verifyNewApiKey(key, config.newapiBaseUrl, fetchImpl);
+  });
   const loginLimiter = createRateLimiter({ ...config.loginRateLimit, clock });
 
   app.use('/api', createApiRouter({ config, db, verifyKey: verify, clock, loginLimiter, fetchImpl }));

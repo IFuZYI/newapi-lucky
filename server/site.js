@@ -1,6 +1,10 @@
 import { readJsonLimited } from './auth.js';
+import { isExampleUpstream } from './config.js';
 
 export function createSiteReader({ config: { newapiBaseUrl }, fetchImpl, clock }) {
+  if (isExampleUpstream(newapiBaseUrl)) {
+    return async () => ({ siteName: '本站', newapiBaseUrl: '', configured: false });
+  }
   let siteName = new URL(newapiBaseUrl).host;
   let expires = 0;
   let pending;
