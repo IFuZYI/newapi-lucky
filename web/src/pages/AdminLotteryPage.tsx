@@ -33,6 +33,7 @@ export function AdminLotteryPage() {
 
   const [editForm, setEditForm] = useState<EditForm>({
     title: '',
+    summary: '',
     description: '',
     rules: '',
     startAt: '',
@@ -104,6 +105,7 @@ export function AdminLotteryPage() {
       if (syncForm) {
         original.current = {
           title: data.lottery.title,
+          summary: data.lottery.summary,
           description: data.lottery.description,
           rules: data.lottery.rules,
           startAt: toDateTimeLocal(new Date(data.lottery.startAt)),
@@ -198,6 +200,7 @@ export function AdminLotteryPage() {
         method: 'PATCH',
         json: {
           title: editForm.title.trim(),
+          summary: editForm.summary,
           description: editForm.description,
           rules: editForm.rules,
           startAt: startMs,
@@ -340,7 +343,8 @@ export function AdminLotteryPage() {
               <p>
                 {modes[lottery.mode]} · {games[lottery.game]}
               </p>
-              <p className="lead">{lottery.description || '暂无描述'}</p>
+              {lottery.summary && <p className="prose">首页简述：{lottery.summary}</p>}
+              <p className="lead prose">{lottery.description || '暂无描述'}</p>
             </>
           )}
         </div>

@@ -143,6 +143,15 @@ export const MIGRATIONS = [
       CREATE TABLE site_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `,
   },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE lotteries ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+      -- Public activities can no longer be edited. Preserve their homepage copy once.
+      UPDATE lotteries SET summary = substr(trim(description), 1, 200)
+        WHERE status IN ('published', 'drawn') AND description <> '';
+    `,
+  },
 ];
 
 export function openDb(dbPath) {

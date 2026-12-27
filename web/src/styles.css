@@ -145,6 +145,10 @@ code {
   color: #fff;
 }
 
+.brand__logo {
+  object-fit: contain;
+}
+
 .brand__text {
   display: flex;
   flex-direction: column;
@@ -401,8 +405,14 @@ textarea:focus-visible {
   margin: 0;
 }
 
+.ticket__desc,
+.lottery-card__desc,
 .prose {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.prose {
   color: var(--ink-soft);
   margin: 0;
 }
@@ -704,10 +714,6 @@ textarea:focus-visible {
 .lottery-card__desc {
   color: var(--ink-soft);
   flex: 1;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .lottery-card__meta {

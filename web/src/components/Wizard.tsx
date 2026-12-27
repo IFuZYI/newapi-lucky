@@ -268,6 +268,7 @@ export function Wizard({
         {step === 6 && (
           <>
             <h2>{l.title}</h2>
+            {l.summary && <p className="prose">首页简述：{l.summary}</p>}
             {l.description && <p className="prose">{l.description}</p>}
             <dl className="draft-review">
               <dt>活动时间</dt>

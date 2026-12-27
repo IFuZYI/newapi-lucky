@@ -13,6 +13,7 @@ export function AdminNewLotteryPage() {
     now.setDate(now.getDate() + 7);
     return {
       title: '',
+      summary: '',
       description: '',
       rules: '',
       startAt,
@@ -20,7 +21,7 @@ export function AdminNewLotteryPage() {
       maxParticipants: '',
     };
   });
-  const { title, description, rules, startAt, endAt, maxParticipants } = form;
+  const { title, summary, description, rules, startAt, endAt, maxParticipants } = form;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,6 +57,7 @@ export function AdminNewLotteryPage() {
         method: 'POST',
         json: {
           title: title.trim(),
+          summary,
           description,
           rules,
           startAt: startMs,

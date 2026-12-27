@@ -67,6 +67,43 @@ async function setupPublished(ctx, prizeOptions = {}, lotteryOptions = {}) {
   return { admin, id, prize: prize.body.prize };
 }
 
+test('homepage summary and multiline details survive editing and publishing independently', async (t) => {
+  const ctx = makeTestContext();
+  t.after(() => ctx.cleanup());
+  const { agent, csrf } = await authed(ctx.app, 'nap_admin');
+  const description = '第一段\n\n第二段';
+  const summary = '首页亮点\n第二行';
+  const draft = await createDraft(agent, csrf, { summary: '初稿', description });
+  assert.equal(draft.body.lottery.summary, '初稿');
+  const id = draft.body.lottery.id;
+  await agent.patch('/api/admin/lotteries/' + id).set('X-CSRF-Token', csrf).send({ summary }).expect(200);
+  await addPrize(agent, csrf, id).expect(201);
+  await publish(agent, csrf, id).expect(200);
+  const list = await request(ctx.app).get('/api/lotteries').query({ q: '首页亮点' }).expect(200);
+  assert.equal(list.body.items[0].summary, summary);
+  const detail = await request(ctx.app).get('/api/lotteries/' + id).expect(200);
+  assert.equal(detail.body.description, description);
+});
+
+test('homepage summary is optional, capped at 200 and independently clearable', async (t) => {
+  const ctx = makeTestContext();
+  t.after(ctx.cleanup);
+  const { agent, csrf } = await authed(ctx.app, 'nap_admin');
+  const summary = '奖'.repeat(200);
+  const draft = await createDraft(agent, csrf);
+  assert.equal(draft.body.lottery.summary, '');
+  assert.equal((await createDraft(agent, csrf, { summary: summary + '品' })).status, 400);
+  const patch = (data) => agent.patch('/api/admin/lotteries/' + draft.body.lottery.id)
+    .set('X-CSRF-Token', csrf).send(data);
+  await patch({ summary }).expect(200);
+  await patch({ summary: summary + '品' }).expect(400);
+  const edited = await patch({ description: '更新详情' }).expect(200);
+  assert.equal(edited.body.lottery.summary, summary);
+  const cleared = await patch({ summary: '' }).expect(200);
+  assert.equal(cleared.body.lottery.summary, '');
+  assert.equal(cleared.body.lottery.description, '更新详情');
+});
+
 test('admin routes require an admin session and CSRF', async () => {
   const ctx = makeTestContext();
   try {

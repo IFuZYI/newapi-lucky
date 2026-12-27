@@ -34,11 +34,12 @@ export function createLotteriesRouter({ db }) {
       FROM lotteries WHERE status IN ('published', 'drawn')
     ), matches AS (
       SELECT * FROM public WHERE ($status='all' OR phase=$status)
-        AND ($q='' OR instr(lower(title), lower($q)) OR instr(lower(description), lower($q)))
+        AND ($q='' OR instr(lower(title), lower($q))
+          OR instr(lower(summary), lower($q)) OR instr(lower(description), lower($q)))
     )`;
   const listCount = db.prepare(filtered + ' SELECT count(*) AS total FROM matches');
   const listStmt = db.prepare(filtered + `
-    SELECT l.id,l.mode,l.pool,l.game,l.theme,l.rule_hash,l.title,l.description,l.status,l.start_at,l.end_at,l.max_participants,l.seed_commitment,l.created_at,l.drawn_at,
+    SELECT l.id,l.mode,l.pool,l.game,l.theme,l.rule_hash,l.title,l.summary,l.description,l.status,l.start_at,l.end_at,l.max_participants,l.seed_commitment,l.created_at,l.drawn_at,
       (SELECT COUNT(*) FROM entries e WHERE e.lottery_id = l.id) AS entry_count,
       (SELECT COUNT(*) FROM prizes p WHERE p.lottery_id = l.id) AS prize_count,
       (SELECT COALESCE(SUM(p.quantity), 0) FROM prizes p WHERE p.lottery_id = l.id) AS total_prize_quantity

@@ -5,8 +5,9 @@ import { AppError } from './errors.js';
 import { isExampleUpstream } from './config.js';
 import { createAuthMiddleware, createRateLimiter, verifyNewApiKey } from './auth.js';
 import { createApiRouter } from './routes/index.js';
+import { createSiteReader } from './site.js';
 
-function securityHeaders(req, res, next) {
+function securityHeaders(req, res, next, logoOrigin = '') {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
@@ -19,7 +20,7 @@ function securityHeaders(req, res, next) {
   res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:${logoOrigin}; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
   );
   if (req.path === '/api' || req.path.startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-store');
@@ -68,7 +69,17 @@ export function createApp({ config, db, verifyKey, clock = () => Date.now(), fet
     req.now = clock();
     next();
   });
-  app.use(securityHeaders);
+  const readSite = createSiteReader({ config, fetchImpl, clock });
+  app.use(async (req, res, next) => {
+    let logoOrigin = '';
+    // Restrict external images to the origin advertised by the configured site.
+    if ((req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api/') &&
+        (req.path === '/index.html' || !path.extname(req.path))) {
+      const { siteLogo } = await readSite({ maxWaitMs: 200 });
+      if (siteLogo && !siteLogo.startsWith('data:')) logoOrigin = ' ' + new URL(siteLogo).origin;
+    }
+    securityHeaders(req, res, next, logoOrigin);
+  });
   app.use(express.json({ limit: '1mb' }));
   app.use(createAuthMiddleware({ db, config, clock }));
 
@@ -80,7 +91,7 @@ export function createApp({ config, db, verifyKey, clock = () => Date.now(), fet
   });
   const loginLimiter = createRateLimiter({ ...config.loginRateLimit, clock });
 
-  app.use('/api', createApiRouter({ config, db, verifyKey: verify, clock, loginLimiter, fetchImpl }));
+  app.use('/api', createApiRouter({ readSite, config, db, verifyKey: verify, clock, loginLimiter, fetchImpl }));
 
   app.use('/api', (_req, _res, next) => next(new AppError(404, 'not_found', '接口不存在')));
 

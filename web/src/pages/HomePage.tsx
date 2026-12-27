@@ -109,7 +109,7 @@ export function HomePage() {
                 <StatusStamp phase={featured.phase} />
               </div>
               <h2 className="ticket__title">{featured.title}</h2>
-              <p className="ticket__desc">{featured.description || '管理员还没有填写描述。'}</p>
+              {featured.summary && <p className="ticket__desc">{featured.summary}</p>}
               <div className="ticket__divider" aria-hidden="true" />
               <div className="ticket__meta">
                 <div>
@@ -204,7 +204,7 @@ export function HomePage() {
                 <h3 className="lottery-card__title">
                   <Link to={`/lotteries/${item.id}`}>{item.title}</Link>
                 </h3>
-                <p className="lottery-card__desc">{item.description || '暂无描述'}</p>
+                {item.summary && <p className="lottery-card__desc">{item.summary}</p>}
                 <div className="ticket__divider" aria-hidden="true" />
                 <div className="lottery-card__meta">
                   <span>

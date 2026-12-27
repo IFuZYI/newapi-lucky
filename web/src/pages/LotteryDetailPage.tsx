@@ -176,7 +176,7 @@ export function LotteryDetailPage() {
                 : ' · 独立概率，发完的奖项转为未中奖')}
           </p>
           <h1>{lottery.title}</h1>
-          <p className="lead">{lottery.description || '管理员还没有填写描述。'}</p>
+          <p className="lead prose">{lottery.description || '管理员还没有填写描述。'}</p>
         </div>
         <div className="detail-head__stamp">
           <StatusStamp phase={lottery.phase} animate={lottery.phase === 'drawn'} />

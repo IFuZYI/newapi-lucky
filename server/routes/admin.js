@@ -56,6 +56,7 @@ function setOptions(db, id, data) {
 const createLotterySchema = z.object({
   ...options,
   title: z.string().trim().min(1, '请输入抽奖标题').max(120, '标题不能超过 120 个字符'),
+  summary: z.string().trim().max(200, '简要描述过长').optional().default(''),
   description: z.string().max(5000, '描述过长').optional().default(''),
   rules: z.string().max(5000, '规则过长').optional().default(''),
   startAt: dateValue,
@@ -73,6 +74,7 @@ const createLotterySchema = z.object({
 const patchLotterySchema = z.object({
   ...options,
   title: z.string().trim().min(1, '请输入抽奖标题').max(120, '标题不能超过 120 个字符').optional(),
+  summary: z.string().trim().max(200, '简要描述过长').optional(),
   description: z.string().max(5000, '描述过长').optional(),
   rules: z.string().max(5000, '规则过长').optional(),
   startAt: dateValue.optional(),
@@ -166,11 +168,11 @@ export function createAdminRouter({ db, config }) {
   );
   const deletePrize = db.prepare('DELETE FROM prizes WHERE id = ?');
   const insertLottery = db.prepare(
-    `INSERT INTO lotteries (title, description, rules, status, start_at, end_at, max_participants, seed, seed_commitment, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lotteries (title, summary, description, rules, status, start_at, end_at, max_participants, seed, seed_commitment, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const updateLotteryFields = db.prepare(
-    `UPDATE lotteries SET title = ?, description = ?, rules = ?, start_at = ?, end_at = ?, max_participants = ?, updated_at = ?
+    `UPDATE lotteries SET title = ?, summary = ?, description = ?, rules = ?, start_at = ?, end_at = ?, max_participants = ?, updated_at = ?
      WHERE id = ?`,
   );
 
@@ -296,6 +298,7 @@ export function createAdminRouter({ db, config }) {
       const result = withTransaction(db, () => {
         const inserted = insertLottery.run(
           parsed.title,
+          parsed.summary,
           parsed.description,
           parsed.rules,
           parsed.startAt,
@@ -362,6 +365,7 @@ export function createAdminRouter({ db, config }) {
       const parsed = parseOrThrow(patchLotterySchema, req.body ?? {});
       const next = {
         title: parsed.title ?? lottery.title,
+        summary: parsed.summary ?? lottery.summary,
         description: parsed.description ?? lottery.description,
         rules: parsed.rules ?? lottery.rules,
         startAt: parsed.startAt ?? lottery.start_at,
@@ -377,6 +381,7 @@ export function createAdminRouter({ db, config }) {
         setOptions(db, id, parsed);
         updateLotteryFields.run(
           next.title,
+          next.summary,
           next.description,
           next.rules,
           next.startAt,

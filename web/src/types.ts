@@ -110,6 +110,7 @@ export interface MyWin {
 export interface LotterySummary extends Options {
   id: number;
   title: string;
+  summary: string;
   description: string;
   status: string;
   phase: Phase;
@@ -127,6 +128,7 @@ export interface LotteryDetail extends Options {
   result: 'won' | 'lost' | 'pending' | null;
   id: number;
   title: string;
+  summary: string;
   description: string;
   rules: string;
   status: string;

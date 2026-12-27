@@ -97,6 +97,7 @@ export function DraftSteps({
 
 export interface EditForm {
   title: string;
+  summary: string;
   description: string;
   rules: string;
   startAt: string;
@@ -127,9 +128,13 @@ export function DraftFields({
         <span>抽奖标题</span>
         <input {...field('title')} placeholder="例如：年末猫猫福利抽奖" maxLength={120} required />
       </label>
+      <label className="field">
+        <span>简要描述（首页）</span>
+        <textarea {...field('summary')} rows={2} maxLength={200} placeholder="简要介绍活动亮点，最多 200 字" />
+      </label>
       <div className="form-grid">
         <label className="field">
-          <span>活动描述</span>
+          <span>详细描述（活动详情页）</span>
           <textarea
             {...field('description')}
             rows={3}

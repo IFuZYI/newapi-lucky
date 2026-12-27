@@ -6,7 +6,30 @@ import { useAuth } from '../auth';
 import { useToast } from '../toast';
 import { CatMark } from './CatMark';
 
-type Site = { siteName: string; newapiBaseUrl: string; configured?: boolean };
+type Site = { siteLogo?: string; siteName: string; newapiBaseUrl: string; configured?: boolean };
+
+function BrandLogo({ logo, fallback }: { logo?: string; fallback?: string }) {
+  const [failed, setFailed] = useState<string[]>([]);
+  useEffect(() => {
+    if (!failed.length) return;
+    const retry = window.setTimeout(() => setFailed([]), 60_000);
+    return () => window.clearTimeout(retry);
+  }, [failed]);
+  const src = [logo, fallback].find((url) => url && !failed.includes(url));
+  if (!src) return <CatMark size={38} />;
+  return (
+    <img
+      key={src}
+      width="38"
+      height="38"
+      className="brand__logo"
+      alt=""
+      referrerPolicy="no-referrer"
+      src={src}
+      onError={() => setFailed((urls) => [...urls, src])}
+    />
+  );
+}
 
 export function useSite() {
   return useOutletContext<Site>();
@@ -110,7 +133,7 @@ export function Layout() {
       <header className="site-header">
         <div className="container header__inner">
           <Link to="/" className="brand" aria-label={siteName + ' 抽奖首页'}>
-            {skin?.logo ? <img height="38" alt="" src={skin.logo} /> : <CatMark size={38} />}
+            <BrandLogo key={site.siteLogo} logo={site.siteLogo} fallback={skin?.logo} />
             <span className="brand__text">
               <strong>{siteName}</strong>
               <span>抽奖</span>

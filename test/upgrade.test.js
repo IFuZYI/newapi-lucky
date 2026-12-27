@@ -180,6 +180,42 @@ test('custom theme keeps the specified lottery component order', async () => {
   assert.ok(stylesheet(theme).includes('[data-block="rules"]{order:3}'));
 });
 
+test('v2 upgrade preserves published homepage copy once and keeps full details', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucky-v2-'));
+  const path = join(dir, 'legacy.db');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const legacy = new DatabaseSync(path);
+  legacy.exec(MIGRATIONS[0].sql);
+  legacy.exec(MIGRATIONS[1].sql);
+  legacy.exec(`
+    CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+    INSERT INTO schema_migrations VALUES (1, 1), (2, 2);
+    INSERT INTO users(username,email,created_at,updated_at) VALUES('owner','',1,1);
+  `);
+  const add = legacy.prepare(`
+    INSERT INTO lotteries(title,status,description,start_at,end_at,seed,seed_commitment,created_by,created_at,updated_at)
+    VALUES('legacy',?,?,1,2,'','',1,1,1)
+  `);
+  const description = '奖'.repeat(200) + '\n更多详情';
+  add.run('published', description);
+  add.run('drawn', '往期活动');
+  add.run('draft', '未发布');
+  legacy.close();
+
+  const db = openDb(path);
+  try {
+    const rows = db.prepare('SELECT summary, description FROM lotteries ORDER BY id').all();
+    assert.deepEqual(rows.map((row) => row.summary), ['奖'.repeat(200), '往期活动', '']);
+    assert.equal(rows[0].description, description);
+    db.exec("UPDATE lotteries SET status = 'published' WHERE status = 'draft'");
+  } finally {
+    db.close();
+  }
+  const reopened = openDb(path);
+  t.after(() => reopened.close());
+  assert.equal(reopened.prepare('SELECT summary FROM lotteries WHERE id = 3').get().summary, '');
+});
+
 for (const keepFirst of [true, false]) {
   test('v1 migration preserves deleted prize IDs with ' + (keepFirst ? 'one prize' : 'no prizes'), (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'lucky-v1-'));

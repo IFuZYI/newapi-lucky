@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app.js';
 import { makeTestContext } from './helpers.js';
+
+function htmlFixture(t) {
+  const webDist = mkdtempSync(join(tmpdir(), 'lucky-web-'));
+  t.after(() => rmSync(webDist, { recursive: true, force: true }));
+  writeFileSync(join(webDist, 'index.html'), '<!doctype html><title>Lucky</title>');
+  return webDist;
+}
 
 test('the example upstream receives neither status lookups nor login tokens', async (t) => {
   const ctx = makeTestContext();
@@ -61,4 +71,52 @@ test('site lookup falls back to the configured host for oversized responses', as
   t.after(ctx.cleanup);
   const { body } = await request(ctx.app).get('/api/site').expect(200);
   assert.equal(body.siteName, 'example.org');
+});
+
+test('navigation logo resolves against the upstream and updates with the cached site', async (t) => {
+  let now = 1000;
+  let logo = 'img/logo.png';
+  const ctx = makeTestContext({
+    config: { newapiBaseUrl: 'https://example.org/newapi', webDist: htmlFixture(t) },
+    clock: () => now,
+    fetchImpl: async () => Response.json({ data: { system_name: '星河', logo } }),
+  });
+  t.after(ctx.cleanup);
+  const read = async () => (await request(ctx.app).get('/api/site').expect(200)).body;
+  assert.equal((await read()).siteLogo, 'https://example.org/newapi/img/logo.png');
+  logo = 'https://images.example.org/star.svg';
+  now += 60_000;
+  const page = await request(ctx.app).get('/').expect(200).expect('Content-Type', /text\/html/);
+  assert.match(page.headers['content-security-policy'], /img-src [^;]*https:\/\/images\.example\.org;/);
+  assert.equal((await read()).siteLogo, logo);
+  logo = 'invalid:logo';
+  now += 60_000;
+  const site = await read();
+  assert.equal(site.siteLogo, undefined);
+  assert.equal(site.siteName, '星河');
+});
+
+test('HTML uses cached branding while a slow upstream refresh continues', async (t) => {
+  let now = 1000;
+  let calls = 0;
+  const refresh = Promise.withResolvers();
+  const ctx = makeTestContext({
+    config: { newapiBaseUrl: 'https://example.org', webDist: htmlFixture(t) },
+    clock: () => now,
+    fetchImpl: async () => {
+      if (++calls === 1) return Response.json({ data: { system_name: '星河', logo: '/old.png' } });
+      return refresh.promise;
+    },
+  });
+  t.after(ctx.cleanup);
+  await request(ctx.app).get('/api/site').expect(200);
+  now += 60_000;
+  const page = await request(ctx.app).get('/lotteries/1').timeout(1500)
+    .expect(200).expect('Content-Type', /text\/html/);
+  assert.match(page.headers['content-security-policy'], /img-src [^;]*https:\/\/example\.org;/);
+  assert.equal(calls, 2);
+  refresh.resolve(Response.json({ data: { system_name: '星河', logo: '/new.png' } }));
+  const site = await request(ctx.app).get('/api/site').expect(200);
+  assert.equal(site.body.siteLogo, 'https://example.org/new.png');
+  assert.equal(calls, 2);
 });

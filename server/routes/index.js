@@ -1,4 +1,3 @@
-import { createSiteReader } from '../site.js';
 import { registerThemes } from './themes.js';
 import { Router } from 'express';
 import { createAuthRouter } from './auth.js';
@@ -10,7 +9,7 @@ import { createAdminRouter } from './admin.js';
 export function createApiRouter(deps) {
   const router = Router();
   registerThemes(router, deps.db);
-  const readSite = createSiteReader(deps);
+  const { readSite } = deps;
   router.get('/site', async (_req, res) => res.json(await readSite()));
 
   router.get('/health', (_req, res) => {
