@@ -86,7 +86,8 @@ test('navigation logo resolves against the upstream and updates with the cached 
   assert.equal((await read()).siteLogo, 'https://example.org/newapi/img/logo.png');
   logo = 'https://images.example.org/star.svg';
   now += 60_000;
-  const page = await request(ctx.app).get('/').expect(200).expect('Content-Type', /text\/html/);
+  const page = await request(ctx.app).get('/').expect(200).expect('Content-Type', /text\/html/)
+    .expect('Cache-Control', 'no-cache');
   assert.match(page.headers['content-security-policy'], /img-src [^;]*https:\/\/images\.example\.org;/);
   assert.equal((await read()).siteLogo, logo);
   logo = 'invalid:logo';
@@ -94,6 +95,26 @@ test('navigation logo resolves against the upstream and updates with the cached 
   const site = await read();
   assert.equal(site.siteLogo, undefined);
   assert.equal(site.siteName, '星河');
+});
+
+test('the index allows relative logos on a cold lookup and revalidates its HTML', async (t) => {
+  const refresh = Promise.withResolvers();
+  const webDist = htmlFixture(t);
+  writeFileSync(join(webDist, 'base.css'), 'body { color: black; }');
+  const ctx = makeTestContext({
+    config: { newapiBaseUrl: 'https://example.org/base', webDist },
+    fetchImpl: () => refresh.promise,
+  });
+  t.after(ctx.cleanup);
+  const page = await request(ctx.app).get('/index.html').timeout(1500)
+    .expect(200).expect('Cache-Control', 'no-cache');
+  assert.match(page.headers['content-security-policy'], /img-src [^;]* https:\/\/example\.org;/);
+  const asset = await request(ctx.app).get('/base.css').expect(200);
+  assert.match(asset.headers['cache-control'], /max-age=3600/);
+  assert.doesNotMatch(asset.headers['content-security-policy'], /https:\/\/example\.org/);
+  refresh.resolve(Response.json({ data: { system_name: '星河', logo: 'brand.svg' } }));
+  const { body } = await request(ctx.app).get('/api/site').expect(200);
+  assert.equal(body.siteLogo, 'https://example.org/base/brand.svg');
 });
 
 test('HTML uses cached branding while a slow upstream refresh continues', async (t) => {

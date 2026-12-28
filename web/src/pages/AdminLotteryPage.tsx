@@ -594,7 +594,7 @@ export function AdminLotteryPage() {
                 {detail.winners.length === 0 ? (
                   <p className="muted">本场没有产生中奖者。</p>
                 ) : (
-                  <div className="table-wrap">
+                  <div className="table-wrap" tabIndex={0} role="region" aria-label="中奖名单">
                     <table>
                       <thead>
                         <tr>
@@ -658,7 +658,7 @@ export function AdminLotteryPage() {
               ) : !participants || participants.items.length === 0 ? (
                 <p className="muted">暂无参与者。</p>
               ) : (
-                <div className="table-wrap">
+                <div className="table-wrap" tabIndex={0} role="region" aria-label="参与者">
                   <table>
                     <thead>
                       <tr>
@@ -731,6 +731,7 @@ export function AdminLotteryPage() {
               <button
                 type="button"
                 className="btn btn--ghost"
+                data-initial-focus
                 onClick={() => setConfirm(null)}
                 disabled={confirmBusy}
               >

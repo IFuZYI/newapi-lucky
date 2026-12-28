@@ -1,18 +1,18 @@
 :root {
   --ink: #131a2a;
   --ink-soft: #3c4760;
-  --muted: #6b7690;
+  --muted: #5d6981;
   --paper: #f2f5f9;
   --surface: #ffffff;
   --line: #d9e0ec;
   --orange: #ff5a36;
-  --orange-dark: #e0441f;
+  --orange-dark: #bf3818;
   --blue: #2f5bff;
   --blue-soft: #e8edff;
   --gold: #ffc94a;
-  --green: #128a5b;
+  --green: #0b7048;
   --green-soft: #e3f6ee;
-  --red: #d7263d;
+  --red: #bd1e35;
   --red-soft: #fde8eb;
   --radius: 16px;
   --shadow: 0 14px 34px rgba(19, 26, 42, 0.1);
@@ -305,6 +305,7 @@ code {
 .filter:focus-visible,
 .copy-btn:focus-visible,
 .icon-btn:focus-visible,
+.table-wrap:focus-visible,
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
@@ -674,7 +675,7 @@ textarea:focus-visible {
   cursor: pointer;
 }
 
-.filter:hover {
+.filter:not(.filter--active):hover {
   border-color: var(--ink);
   color: var(--ink);
 }
@@ -1625,23 +1626,23 @@ tbody tr:last-child td {
 
 /* ---------- modal, toast, states ---------- */
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
+.modal::backdrop {
   background: rgba(19, 26, 42, 0.55);
 }
 
 .modal {
-  width: min(460px, 100%);
-  padding: 22px;
+  width: min(460px, calc(100% - 40px));
+  max-height: calc(100% - 40px);
+  padding: 0;
+  border: none;
   border-radius: 16px;
   background: #fff;
+  color: var(--ink);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+}
+
+.modal__content {
+  padding: 22px;
 }
 
 .modal__head {

@@ -70,7 +70,7 @@ export function AdminUsersPage() {
         </div>
       ) : (
         <section className="panel">
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="用户列表">
             <table>
               <thead>
                 <tr>

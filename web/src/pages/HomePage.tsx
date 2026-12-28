@@ -1,4 +1,4 @@
-import { useSite } from '../components/Layout';
+import { BrandLogo, useSite } from '../components/Layout';
 import { modes, games } from '../types';
 import { Pagination } from '../components/Pagination';
 import { useEffect, useState } from 'react';
@@ -6,7 +6,6 @@ import { Link } from 'react-router-dom';
 import { api, formatDate } from '../api';
 import { useAuth } from '../auth';
 import type { LotterySummary } from '../types';
-import { CatMark } from '../components/CatMark';
 import { Countdown } from '../components/Countdown';
 import { StatusStamp } from '../components/StatusStamp';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/States';
@@ -20,7 +19,7 @@ const FILTERS = [
 ];
 
 export function HomePage() {
-  const { siteName } = useSite();
+  const { siteName, siteLogo } = useSite();
   const { user } = useAuth();
   const [items, setItems] = useState<LotterySummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -103,7 +102,7 @@ export function HomePage() {
             <>
               <div className="ticket__top">
                 <span className="ticket__brand">
-                  <CatMark size={22} />
+                  <BrandLogo src={siteLogo} size={22} />
                   {siteName} 抽奖
                 </span>
                 <StatusStamp phase={featured.phase} />
@@ -134,9 +133,9 @@ export function HomePage() {
             </>
           ) : (
             <div className="ticket__placeholder">
-              <CatMark size={56} />
-              <h2>第一场抽奖还在路上</h2>
-              <p>管理员发布后，这里会出现正在进行的抽奖票根。</p>
+              <BrandLogo src={siteLogo} size={56} />
+              <h2>暂无推荐抽奖</h2>
+              <p>进行中和即将开始的活动会显示在这里。历史活动可在下方查看。</p>
               {user?.isAdmin ? (
                 <Link className="btn btn--primary" to="/admin/lotteries/new">
                   去创建抽奖

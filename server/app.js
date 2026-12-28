@@ -75,7 +75,9 @@ export function createApp({ config, db, verifyKey, clock = () => Date.now(), fet
     // Restrict external images to the origin advertised by the configured site.
     if ((req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api/') &&
         (req.path === '/index.html' || !path.extname(req.path))) {
-      const { siteLogo } = await readSite({ maxWaitMs: 200 });
+      const { siteLogo, newapiBaseUrl } = await readSite({ maxWaitMs: 200 });
+      // A cold lookup may finish after HTML is sent. Relative images use the configured origin.
+      if (!siteLogo && newapiBaseUrl) logoOrigin = ' ' + new URL(newapiBaseUrl).origin;
       if (siteLogo && !siteLogo.startsWith('data:')) logoOrigin = ' ' + new URL(siteLogo).origin;
     }
     securityHeaders(req, res, next, logoOrigin);
@@ -97,11 +99,15 @@ export function createApp({ config, db, verifyKey, clock = () => Date.now(), fet
 
   const indexFile = path.join(config.webDist, 'index.html');
   if (fs.existsSync(indexFile)) {
+    const sendIndex = (_req, res) => res.sendFile(indexFile, {
+      cacheControl: false, headers: { 'Cache-Control': 'no-cache' },
+    });
+    app.get('/index.html', sendIndex);
     app.use(express.static(config.webDist, { index: false, maxAge: '1h' }));
     app.use((req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
       if (path.extname(req.path)) return next();
-      return res.sendFile(indexFile);
+      return sendIndex(req, res);
     });
   }
 

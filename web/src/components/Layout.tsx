@@ -8,25 +8,61 @@ import { CatMark } from './CatMark';
 
 type Site = { siteLogo?: string; siteName: string; newapiBaseUrl: string; configured?: boolean };
 
-function BrandLogo({ logo, fallback }: { logo?: string; fallback?: string }) {
-  const [failed, setFailed] = useState<string[]>([]);
+function useBrandLogo(logo?: string, fallback?: string) {
+  const [loaded, setLoaded] = useState<string>();
   useEffect(() => {
-    if (!failed.length) return;
-    const retry = window.setTimeout(() => setFailed([]), 60_000);
-    return () => window.clearTimeout(retry);
-  }, [failed]);
-  const src = [logo, fallback].find((url) => url && !failed.includes(url));
-  if (!src) return <CatMark size={38} />;
+    let active = true;
+    let retry: number | undefined;
+    const candidates = [...new Set([logo, fallback].filter((url): url is string => !!url))];
+    // Keep the previous working site logo until its replacement actually loads.
+    if (!logo) setLoaded(undefined);
+    const load = (index: number) => {
+      const src = candidates[index];
+      if (!src) {
+        if (index) retry = window.setTimeout(() => load(0), 60_000);
+        return;
+      }
+      const image = new Image();
+      image.referrerPolicy = 'no-referrer';
+      image.onload = () => {
+        if (!active) return;
+        setLoaded(src);
+        if (index) retry = window.setTimeout(() => load(0), 60_000);
+      };
+      image.onerror = () => {
+        if (active) load(index + 1);
+      };
+      image.src = src;
+    };
+    load(0);
+    return () => {
+      active = false;
+      window.clearTimeout(retry);
+    };
+  }, [logo, fallback]);
+  useEffect(() => {
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!icon || !loaded) return;
+    icon.removeAttribute('type');
+    icon.href = loaded;
+    return () => {
+      icon.type = 'image/svg+xml';
+      icon.href = '/cat.svg';
+    };
+  }, [loaded]);
+  return loaded;
+}
+
+export function BrandLogo({ src, size }: { src?: string; size: number }) {
+  if (!src) return <CatMark size={size} />;
   return (
     <img
-      key={src}
-      width="38"
-      height="38"
+      width={size}
+      height={size}
       className="brand__logo"
       alt=""
       referrerPolicy="no-referrer"
       src={src}
-      onError={() => setFailed((urls) => [...urls, src])}
     />
   );
 }
@@ -98,6 +134,7 @@ export function Layout() {
         ? 'login'
         : 'home';
   const skin = admin ? undefined : theme;
+  const brandLogo = useBrandLogo(site.siteLogo, skin?.logo);
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -133,7 +170,7 @@ export function Layout() {
       <header className="site-header">
         <div className="container header__inner">
           <Link to="/" className="brand" aria-label={siteName + ' 抽奖首页'}>
-            <BrandLogo key={site.siteLogo} logo={site.siteLogo} fallback={skin?.logo} />
+            <BrandLogo src={brandLogo} size={38} />
             <span className="brand__text">
               <strong>{siteName}</strong>
               <span>抽奖</span>
@@ -173,7 +210,7 @@ export function Layout() {
 
       <main className="site-main">
         {skin?.banner && (page === 'home' || page === 'lottery') && <img className="theme-banner" alt="" src={skin.banner} />}
-        <Outlet context={site} />
+        <Outlet context={{ ...site, siteLogo: brandLogo }} />
       </main>
 
       <footer className="site-footer">

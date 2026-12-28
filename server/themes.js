@@ -155,7 +155,7 @@ const fallback = {
     paper: '#f2f5f9',
     ink: '#131a2a',
     surface: '#ffffff',
-    accent: '#e84320',
+    accent: '#c43b1d',
     line: '#d9e0ec',
     muted: '#56637a',
     animation: 'none',

@@ -46,7 +46,7 @@ export function AdminAuditPage() {
         </div>
       ) : (
         <section className="panel">
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="审计记录">
             <table>
               <thead>
                 <tr>

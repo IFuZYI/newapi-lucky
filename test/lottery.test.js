@@ -73,16 +73,18 @@ test('homepage summary and multiline details survive editing and publishing inde
   const { agent, csrf } = await authed(ctx.app, 'nap_admin');
   const description = '第一段\n\n第二段';
   const summary = '首页亮点\n第二行';
+  const prizeDescription = '奖品说明第一行\n\n奖品说明第二段';
   const draft = await createDraft(agent, csrf, { summary: '初稿', description });
   assert.equal(draft.body.lottery.summary, '初稿');
   const id = draft.body.lottery.id;
   await agent.patch('/api/admin/lotteries/' + id).set('X-CSRF-Token', csrf).send({ summary }).expect(200);
-  await addPrize(agent, csrf, id).expect(201);
+  await addPrize(agent, csrf, id, { description: prizeDescription }).expect(201);
   await publish(agent, csrf, id).expect(200);
   const list = await request(ctx.app).get('/api/lotteries').query({ q: '首页亮点' }).expect(200);
   assert.equal(list.body.items[0].summary, summary);
   const detail = await request(ctx.app).get('/api/lotteries/' + id).expect(200);
   assert.equal(detail.body.description, description);
+  assert.equal(detail.body.prizes[0].description, prizeDescription);
 });
 
 test('homepage summary is optional, capped at 200 and independently clearable', async (t) => {

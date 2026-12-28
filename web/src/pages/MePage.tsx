@@ -101,7 +101,7 @@ export function MePage() {
                         </Link>{' '}
                         · 第 {win.rank} 位 · 开奖于 {formatDate(win.drawnAt)}
                       </p>
-                      {win.prizeDescription ? <p>{win.prizeDescription}</p> : null}
+                      {win.prizeDescription ? <p className="prose">{win.prizeDescription}</p> : null}
                       <p className="muted">
                         {win.kind === 'file' && `${win.fileName} · ${formatBytes(win.fileSize)} · `}
                         {win.claimedAt ? '首次领取 ' + formatDate(win.claimedAt) : '待领取'}

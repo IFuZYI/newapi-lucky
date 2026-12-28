@@ -35,7 +35,7 @@ def preview(colors):
 
 for ident, name, palette, variant, animation in [
     ('lagoon','海风票根','#eafaf7 #103643 #ffffff #066c70 #94c6c5 #426267','normal','rise'),
-    ('classic','Lucky Classic','#f2f5f9 #131a2a #ffffff #e84320 #d9e0ec #56637a','normal','rise'),
+    ('classic','Lucky Classic','#f2f5f9 #131a2a #ffffff #c43b1d #d9e0ec #56637a','normal','rise'),
     ('midnight','午夜星空','#10162c #fff3cd #202945 #ffcc66 #485576 #c4cde3','reverse','float'),
     ('festival','节日红包','#fff3de #621421 #fffdf4 #bf1730 #e8b574 #894f40','stack','pop')]+[
     (key, holiday+' · '+title, palette, 'normal', animation)

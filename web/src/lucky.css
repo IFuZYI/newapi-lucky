@@ -25,9 +25,9 @@
 [data-theme] .filter--active {
   color: var(--contrast);
 }
-[data-theme] .btn--primary:hover {
+[data-theme] .btn--primary:hover:not(:disabled) {
   background: var(--orange-dark);
-  filter: brightness(1.1);
+  filter: brightness(0.95);
 }
 [data-theme] .site-header .btn--ghost {
   color: white;

@@ -234,7 +234,7 @@ export function LotteryDetailPage() {
                       </h3>
                       <span className="prize-card__qty">× {prize.quantity}</span>
                     </div>
-                    {prize.description ? <p>{prize.description}</p> : null}
+                    {prize.description ? <p className="prose">{prize.description}</p> : null}
                     {prize.cover && <img className="cover" src={prize.cover} alt="" />}
                     <p>
                       {kindNames[prize.kind]} {prize.kind === 'file' && formatBytes(prize.fileSize)}

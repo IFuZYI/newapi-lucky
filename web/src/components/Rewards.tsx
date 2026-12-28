@@ -357,7 +357,7 @@ export function PrizeSummary({ p }: { p: Prize }) {
               : ''}{' '}
           · 排序 {p.sortOrder}
         </p>
-        <p>{p.description}</p>
+        <p className="prose">{p.description}</p>
       </div>
     </div>
   );
