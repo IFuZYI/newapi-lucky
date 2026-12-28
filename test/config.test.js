@@ -84,3 +84,52 @@ test('loadConfig tightens an existing session secret file to 600', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('strict production enforces deployment settings before creating data', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lucky-production-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = {
+    STRICT_PRODUCTION: 'true',
+    COOKIE_SECURE: 'true',
+    TRUST_PROXY: '1',
+    DATA_DIR: path.join(root, 'private'),
+    NEWAPI_BASE_URL: 'https://site.invalid',
+  };
+  for (const change of [
+    { STRICT_PRODUCTION: 'invalid' },
+    { COOKIE_SECURE: 'false' },
+    { TRUST_PROXY: '0' },
+    { NEWAPI_BASE_URL: '' },
+    { NEWAPI_BASE_URL: 'http://localhost' },
+    { NEWAPI_BASE_URL: 'https://site.invalid/?param=value' },
+    { NEWAPI_BASE_URL: 'https://user@site.invalid' },
+  ])
+    assert.throws(
+      () => loadConfig({ ...env, ...change }),
+      /STRICT_PRODUCTION|COOKIE_SECURE|NEWAPI_BASE_URL/,
+    );
+  assert.equal(fs.existsSync(env.DATA_DIR), false);
+  const config = loadConfig(env);
+  assert.equal(config.strictProduction, true);
+  assert.equal(config.sessionSecret, loadConfig(env).sessionSecret);
+  fs.writeFileSync(path.join(env.DATA_DIR, '.session-secret'), 'short');
+  assert.throws(() => loadConfig(env), /SESSION_SECRET/);
+});
+
+test('strict production keeps database files private and defaults to loopback', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lucky-private-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'catcat.db');
+  fs.writeFileSync(dbPath, '');
+  fs.chmodSync(dbPath, 0o644);
+  const config = loadConfig({
+    DATA_DIR: dir,
+    STRICT_PRODUCTION: 'true',
+    COOKIE_SECURE: 'true',
+    TRUST_PROXY: 'true',
+    NEWAPI_BASE_URL: 'https://site.invalid',
+  });
+  assert.equal(config.host, '127.0.0.1');
+  assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(config.uploadDir).mode & 0o777, 0o700);
+});

@@ -1,0 +1,140 @@
+/* ---------- responsive ---------- */
+
+@media (max-width: 960px) {
+  .hero,
+  .login-grid,
+  .detail-grid,
+  .admin-grid,
+  .me-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .detail-side,
+  .admin-side {
+    position: static;
+  }
+
+  .detail-side {
+    order: -1;
+  }
+
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hero {
+    gap: 28px;
+    padding-bottom: 40px;
+  }
+
+  .ticket--hero {
+    transform: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .container {
+    padding: 0 16px;
+  }
+
+  .header__inner {
+    height: auto;
+    padding: 10px 14px;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+
+  .nav {
+    order: 3;
+    width: 100%;
+    margin-right: 0;
+    overflow-x: auto;
+  }
+
+  .header__user {
+    margin-left: auto;
+  }
+
+  .user-chip__name {
+    max-width: 90px;
+  }
+  .user-chip__badge {
+    display: none;
+  }
+  .user-chip {
+    max-width: calc(55vw - 80px);
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: auto auto auto auto auto;
+    width: 100%;
+    gap: 3px;
+  }
+  .filter {
+    min-height: 44px;
+    padding: 5px 2px;
+    border-radius: 9px;
+  }
+
+  .lottery-grid,
+  .prize-grid,
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .info-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hero h1 {
+    font-size: 2.9rem;
+  }
+
+  .detail-head {
+    flex-direction: column;
+  }
+
+  .detail-head__stamp {
+    padding-top: 0;
+  }
+
+  .ticket {
+    padding: 18px;
+  }
+
+  .ticket__divider {
+    margin: 14px -18px;
+  }
+
+  .page-head {
+    align-items: flex-start;
+  }
+
+  .profile {
+    align-items: flex-start;
+  }
+
+  .form-actions .btn {
+    flex: 1;
+  }
+}
+
+@media (max-width: 360px) {
+  .user-chip__name {
+    display: none;
+  }
+  .user-chip {
+    padding: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

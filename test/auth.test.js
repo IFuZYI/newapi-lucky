@@ -395,3 +395,37 @@ test('a CSRF token from another session is rejected', async () => {
     ctx.cleanup();
   }
 });
+
+test('strict production accepts HTTPS from a single proxy and issues secure cookies', async (t) => {
+  const ctx = makeTestContext({
+    config: { strictProduction: true, cookieSecure: true, trustProxy: true },
+  });
+  t.after(() => ctx.cleanup());
+  await request(ctx.app).get('/api/health').expect(403);
+  await request(ctx.app).get('/api/health').set('X-Forwarded-Proto', 'https').expect(200);
+  const result = await request(ctx.app)
+    .post('/api/auth/login')
+    .set('X-Forwarded-Proto', 'https')
+    .send({ key: 'nap_alice' })
+    .expect(200);
+  assert.match(result.headers['set-cookie'][0], /; Secure/);
+});
+
+test('internal error logging excludes request and upstream details', async (t) => {
+  const ctx = makeTestContext({
+    verifyKey: async () => {
+      throw new Error('private-upstream-detail');
+    },
+  });
+  t.after(() => ctx.cleanup());
+  const log = t.mock.method(console, 'error', () => {});
+  const result = await request(ctx.app)
+    .post('/api/auth/login')
+    .send({ key: 'nap_private_test' })
+    .expect(500);
+  assert.equal(result.body.error.code, 'internal_error');
+  assert.deepEqual(
+    log.mock.calls.map(({ arguments: args }) => args),
+    [['[http] internal_error', 'POST', 500]],
+  );
+});

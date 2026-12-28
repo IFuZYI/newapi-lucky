@@ -53,7 +53,9 @@ export function registerThemes(router, db) {
   }
   router.post(
     base + '/install',
-    multer({ limits: { files: 1, fileSize: 4 * 1024 * 1024 } }).single('file'),
+    multer({
+      limits: { files: 1, fields: 0, parts: 2, fileSize: 4 * 1024 * 1024 },
+    }).single('file'),
     async (req, res) => {
       const t = await readTheme(req.file?.buffer);
       change(req, t.id, 'install', () => {

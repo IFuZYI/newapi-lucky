@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import request from 'supertest';
 import { makeTestContext, authed, verifierFor, ADMIN } from './helpers.js';
 import { verifyProof } from '../server/draw.js';
@@ -1041,4 +1042,56 @@ test('theme reset must be an explicit boolean true', async (t) => {
     .set('X-CSRF-Token', csrf).send({ reset: value });
   await reset('false').expect(400);
   await reset(true).expect(200);
+});
+
+test('streamed prize files survive commit and are discarded on validation failure', async (t) => {
+  const ctx = makeTestContext();
+  t.after(() => ctx.cleanup());
+  const { agent, csrf } = await authed(ctx.app, 'nap_admin');
+  const {
+    body: { lottery },
+  } = await createDraft(agent, csrf);
+  const file = Buffer.alloc(1024 * 1024 + 9, 65);
+  const created = await addPrize(agent, csrf, lottery.id, { file });
+  assert.equal(created.status, 201);
+  assert.equal(
+    created.body.prize.fileSha256,
+    crypto.createHash('sha256').update(file).digest('hex'),
+  );
+  const files = fs.readdirSync(ctx.config.uploadDir);
+  assert.equal(files.length, 1);
+  const rejected = await addPrize(agent, csrf, lottery.id, { file: Buffer.alloc(0) });
+  assert.equal(rejected.status, 400);
+  await agent
+    .post('/api/admin/lotteries/' + lottery.id + '/prizes')
+    .set('X-CSRF-Token', csrf)
+    .attach('file', file, 'test.txt')
+    .expect(400);
+  assert.deepEqual(fs.readdirSync(ctx.config.uploadDir), files);
+});
+
+test('a disk write error removes partial prize data without changing inventory', async (t) => {
+  const ctx = makeTestContext();
+  t.after(() => ctx.cleanup());
+  const { agent, csrf } = await authed(ctx.app, 'nap_admin');
+  const {
+    body: { lottery },
+  } = await createDraft(agent, csrf);
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(
+    fs,
+    'createWriteStream',
+    (target) =>
+      new Writable({
+        write(chunk, _encoding, callback) {
+          fs.writeFileSync(target, chunk.subarray(0, 2));
+          callback(new Error('Simulated incomplete write'));
+        },
+      }),
+  );
+
+  const result = await addPrize(agent, csrf, lottery.id);
+  assert.equal(result.status, 500);
+  assert.equal(ctx.db.prepare('SELECT count(*) AS n FROM prizes').get().n, 0);
+  assert.deepEqual(fs.readdirSync(ctx.config.uploadDir), []);
 });

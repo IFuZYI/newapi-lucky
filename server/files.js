@@ -1,3 +1,4 @@
+import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,19 +32,50 @@ export function sanitizeFilename(name) {
   return base.slice(0, 200);
 }
 
-export function saveBufferToUpload(buffer, originalName, mime, config) {
-  if (!buffer || buffer.length === 0) {
-    throw new AppError(400, 'empty_file', '文件内容为空');
-  }
-  const fileKey = crypto.randomUUID();
-  const filePath = path.join(config.uploadDir, fileKey);
-  fs.writeFileSync(filePath, buffer);
+export function createPrizeUpload(config) {
+  const pendingKey = Symbol('pendingPrize');
+  const storage = multer.diskStorage({
+    destination: config.uploadDir,
+    filename(req, file, done) {
+      // Hash the same chunks Multer streams to disk, without buffering the prize.
+      file.hash = crypto.createHash('sha256');
+      file.stream.on('data', (chunk) => file.hash.update(chunk));
+      req[pendingKey] = crypto.randomUUID();
+      done(null, req[pendingKey]);
+    },
+  });
+  const receive = multer({
+    storage,
+    limits: { fileSize: config.maxUploadBytes, files: 1, fields: 16, parts: 18 },
+  }).single('file');
+  return (req, res, next) => {
+    receive(req, res, (error) => {
+      if (error) {
+        // Disk storage can fail after writing bytes but before setting req.file.
+        if (req[pendingKey]) deleteUploadedFile(config, req[pendingKey]);
+        return next(error);
+      }
+      if (!req.file) return next();
+      const file = req.file;
+      // Only a committed transaction transfers ownership to the prize.
+      const cleanup = () => {
+        if (!file.committed) deleteUploadedFile(config, file.filename);
+      };
+      if (res.destroyed) return cleanup();
+      res.once('close', cleanup);
+      next();
+    });
+  };
+}
+
+export function describeUpload(file) {
+  if (!file.size) throw new AppError(400, 'empty_file', '文件内容为空');
   return {
-    fileKey,
-    fileName: sanitizeFilename(originalName),
-    fileSize: buffer.length,
-    fileMime: mime || 'application/octet-stream',
-    fileSha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+    fileKey: file.filename,
+    fileName: sanitizeFilename(file.originalname),
+    fileSize: file.size,
+    fileMime: file.mimetype || 'application/octet-stream',
+    fileSha256: file.hash.digest('hex'),
   };
 }
 
@@ -91,5 +123,6 @@ export function sendPrizeFile(res, prize, config, { inline = false } = {}) {
       res.destroy(error);
     }
   });
+  res.once('close', () => stream.destroy());
   stream.pipe(res);
 }

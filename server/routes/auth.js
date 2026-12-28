@@ -21,6 +21,12 @@ const loginSchema = z.object({
 export function createAuthRouter({ db, config, verifyKey, clock, loginLimiter }) {
   const router = Router();
 
+  const cookieOptions = (req) => ({
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.cookieSecure || req.secure,
+  });
   const selectUserByIdentity = db.prepare('SELECT * FROM users WHERE username = ? AND email = ?');
   const insertUser = db.prepare(
     `INSERT INTO users (username, email, display_name, group_name, upstream_user_id, role, is_admin, created_at, updated_at, last_login_at)
@@ -139,11 +145,8 @@ export function createAuthRouter({ db, config, verifyKey, clock, loginLimiter })
 
       loginLimiter.reset(ip);
       res.cookie(config.cookieName, signSessionCookie(session.id, config.sessionSecret), {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
+        ...cookieOptions(req),
         maxAge: config.sessionTtlMs,
-        secure: config.cookieSecure || req.secure,
       });
       res.json({ user: publicUser(user), csrfToken: session.csrfToken });
     } catch (error) {
@@ -180,12 +183,7 @@ export function createAuthRouter({ db, config, verifyKey, clock, loginLimiter })
       ip: clientIp(req),
       now,
     });
-    res.clearCookie(config.cookieName, {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.cookieSecure || req.secure,
-    });
+    res.clearCookie(config.cookieName, cookieOptions(req));
     res.json({ ok: true });
   });
 

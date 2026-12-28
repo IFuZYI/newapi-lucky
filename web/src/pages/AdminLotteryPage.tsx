@@ -1,29 +1,24 @@
 import { DraftFields, DraftSteps, type EditForm } from '../components/Draft';
-import { PrizeEditor, PrizeSummary, Reward, type PrizeEditorState } from '../components/Rewards';
 import { Wizard, type WizardNavigation } from '../components/Wizard';
 import { modes, games } from '../types';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { api, formatDate, toDateTimeLocal } from '../api';
 import { useToast } from '../toast';
-import type { AdminLotteryDetail, Participant, Paged, Prize } from '../types';
-import { Modal } from '../components/Modal';
-import { Pagination } from '../components/Pagination';
-import { ProofPanel } from '../components/ProofPanel';
+import type { AdminLotteryDetail } from '../types';
 import { StatusStamp } from '../components/StatusStamp';
 import { ErrorBlock, LoadingBlock } from '../components/States';
 
-interface ConfirmState {
-  title: string;
-  message: string;
-  confirmLabel: string;
-  danger?: boolean;
-  onConfirm: () => Promise<void>;
-}
+import { AdminResults } from '../components/AdminResults';
+import { AdminPrizes, type PrizeNavigation } from '../components/AdminPrizes';
+import { useAdminActions } from '../components/AdminActions';
 
 export function AdminLotteryPage() {
   const { id } = useParams();
-  const navigate = useNavigate();
+  return id ? <LotteryEditor key={id} id={id} /> : <ErrorBlock message="抽奖不存在" />;
+}
+
+function LotteryEditor({ id }: { id: string }) {
   const toast = useToast();
 
   const [detail, setDetail] = useState<AdminLotteryDetail | null>(null);
@@ -46,29 +41,26 @@ export function AdminLotteryPage() {
   const wizard = useRef<WizardNavigation>(null);
   const basics = useRef<HTMLFormElement>(null);
   const original = useRef<EditForm>(editForm);
-  const editingPrize = useRef<PrizeEditorState>(null);
-  const newPrize = useRef<PrizeEditorState>(null);
-  function canLeavePrizes(...editors: (PrizeEditorState | null)[]) {
-    if (editors.some((editor) => editor?.busy)) {
-      toast.error('正在处理奖品，请稍候');
-      return false;
-    }
-    return !editors.some((editor) => editor?.dirty) ||
-      window.confirm('奖品尚未保存。确定放弃修改吗？取消后可继续编辑并保存。');
-  }
+
+  const prizes = useRef<PrizeNavigation>(null);
   function go(target: number, data = detail) {
     if (target === 6 && data) {
       const { lottery, prizes } = data;
       const limit = lottery.maxParticipants ?? 0;
       const instant = lottery.mode === 'instant';
-      if ((lottery.mode === 'full' && !limit) ||
-          (instant && lottery.pool === 'fixed' && limit < prizes.reduce((n, p) => n + p.quantity, 0))) {
+      if (
+        (lottery.mode === 'full' && !limit) ||
+        (instant && lottery.pool === 'fixed' && limit < prizes.reduce((n, p) => n + p.quantity, 0))
+      ) {
         toast.error('请先设置足够的参与名额');
         return setStep(2);
       }
-      if (instant && lottery.pool === 'probability' &&
-          (prizes.some((p) => p.probability <= 0) ||
-           prizes.reduce((n, p) => n + p.probability, 0) > 1000000)) {
+      if (
+        instant &&
+        lottery.pool === 'probability' &&
+        (prizes.some((p) => p.probability <= 0) ||
+          prizes.reduce((n, p) => n + p.probability, 0) > 1000000)
+      ) {
         toast.error('请先填写每个奖品的中奖概率，合计不能超过 100%');
         return setStep(3);
       }
@@ -78,28 +70,21 @@ export function AdminLotteryPage() {
   function visit(target: number) {
     if (target === step || busy) return;
     if (wizard.current) return wizard.current.visit(target);
-    if (step === 1) {
-      if (!canLeavePrizes(editingPrize.current, newPrize.current)) return;
-      edit(null);
-    }
+    if (step === 1 && prizes.current && !prizes.current.canLeave()) return;
     if (step === 0 && original.current !== editForm) {
       if (basics.current?.reportValidity()) void saveEdit(target);
       return;
     }
     go(target);
   }
-  const [editing, edit] = useState<number | null>(null);
-  const [participants, setParticipants] = useState<Paged<Participant> | null>(null);
-  const [participantsLoading, setParticipantsLoading] = useState(false);
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(1);
 
-  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
-
+  const latest = useRef(0);
+  const [retry, setRetry] = useState(0);
   const loadDetail = useCallback(
-    async (syncForm = true) => {
-      const data = await api<AdminLotteryDetail>(`/api/admin/lotteries/${id}`);
+    async (syncForm = true, signal?: AbortSignal) => {
+      const request = ++latest.current;
+      const data = await api<AdminLotteryDetail>(`/api/admin/lotteries/${id}`, { signal });
+      if (signal?.aborted || request !== latest.current) return data;
       setDetail(data);
       setMode(data.lottery.mode);
       if (syncForm) {
@@ -121,61 +106,26 @@ export function AdminLotteryPage() {
   );
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    loadDetail()
+    loadDetail(true, controller.signal)
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : '加载抽奖失败');
+        if (!controller.signal.aborted)
+          setError(err instanceof Error ? err.message : '加载抽奖失败');
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [loadDetail]);
+  }, [loadDetail, retry]);
 
-  const loadParticipants = useCallback(
-    async (targetPage: number, search: string) => {
-      setParticipantsLoading(true);
-      try {
-        const data = await api<Paged<Participant>>(
-          `/api/admin/lotteries/${id}/participants?page=${targetPage}&pageSize=10&q=${encodeURIComponent(search.trim())}`,
-        );
-        setParticipants(data);
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : '加载参与者失败');
-      } finally {
-        setParticipantsLoading(false);
-      }
-    },
-    [id, toast],
-  );
-
-  useEffect(() => {
-    if (!detail || detail.lottery.status === 'draft') return;
-    const timer = window.setTimeout(() => {
-      void loadParticipants(page, query);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [page, query, loadParticipants, detail]);
-
-  const runConfirm = async () => {
-    if (!confirm) return;
-    setConfirmBusy(true);
-    try {
-      await confirm.onConfirm();
-      setConfirm(null);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '操作失败');
-    } finally {
-      setConfirmBusy(false);
-    }
-  };
-
+  const { publishLottery, cancelLottery, deleteLottery, drawLottery, deletePrize, dialog } =
+    useAdminActions(id, detail, loadDetail);
   const saveEdit = async (target: number) => {
-    if (!detail) return;
+    if (!detail || busy) return;
     const startMs = new Date(editForm.startAt).getTime();
     const endMs = new Date(editForm.endAt).getTime();
     if (!editForm.title.trim()) {
@@ -217,93 +167,6 @@ export function AdminLotteryPage() {
     }
   };
 
-  const publishLottery = () => {
-    if (!detail) return;
-    if (detail.prizes.length === 0) {
-      toast.error('请先至少添加一个奖品');
-      return;
-    }
-    setConfirm({
-      title: '发布抽奖',
-      message: '发布后基础信息与奖品将锁定，不能再修改。确定现在发布吗？',
-      confirmLabel: '发布',
-      onConfirm: async () => {
-        await api(`/api/admin/lotteries/${id}/publish`, { method: 'POST' });
-        toast.success('抽奖已发布');
-        await loadDetail();
-      },
-    });
-  };
-
-  const cancelLottery = () => {
-    setConfirm({
-      title: '取消抽奖',
-      message: '取消后该抽奖不再公开，也不能开奖。确定取消吗？',
-      confirmLabel: '取消抽奖',
-      danger: true,
-      onConfirm: async () => {
-        await api(`/api/admin/lotteries/${id}/cancel`, { method: 'POST' });
-        toast.success('抽奖已取消');
-        await loadDetail();
-      },
-    });
-  };
-
-  const deleteLottery = () => {
-    setConfirm({
-      title: '删除抽奖',
-      message: '删除后奖品文件也会被移除，且无法恢复。确定删除吗？',
-      confirmLabel: '删除',
-      danger: true,
-      onConfirm: async () => {
-        await api(`/api/admin/lotteries/${id}`, { method: 'DELETE' });
-        toast.success('抽奖已删除');
-        navigate('/admin');
-      },
-    });
-  };
-
-  const drawLottery = () => {
-    if (!detail) return;
-    const instant = detail.lottery.mode === 'instant';
-    const ended = detail.lottery.phase === 'ended';
-    setConfirm({
-      title: instant ? '结束活动' : ended ? '开奖' : '提前开奖',
-      message: instant
-        ? '结束后不再接受参与，已发奖品保留，将公示中奖名单和复核材料。'
-        : ended
-          ? '开奖后将公示中奖名单和验证证明，无法撤销。确定开奖吗？'
-          : '抽奖尚未到结束时间。提前开奖会跳过剩余等待时间，且无法撤销。确定提前开奖吗？',
-      confirmLabel: instant ? '结束活动' : ended ? '开奖' : '提前开奖',
-      danger: !ended,
-      onConfirm: async () => {
-        const result = await api<{ winners: unknown[] }>(
-          `/api/admin/lotteries/${id}/${detail.lottery.mode === 'instant' ? 'finish' : 'draw'}`,
-          {
-            method: 'POST',
-            json: { force: !ended },
-          },
-        );
-        toast.success(`开奖完成，共 ${result.winners.length} 位中奖者`);
-        await loadDetail();
-      },
-    });
-  };
-
-  const deletePrize = (prize: Prize) => {
-    setConfirm({
-      title: '删除奖品',
-      message: `确定删除「${prize.name}」吗？对应文件也会被移除。`,
-      confirmLabel: '删除',
-      danger: true,
-      onConfirm: async () => {
-        await api(`/api/admin/prizes/${prize.id}`, { method: 'DELETE' });
-        toast.success('奖品已删除');
-        await loadDetail(false);
-      },
-    });
-  };
-
   if (loading) {
     return (
       <div className="container page">
@@ -315,7 +178,7 @@ export function AdminLotteryPage() {
   if (error || !detail) {
     return (
       <div className="container page">
-        <ErrorBlock message={error || '抽奖不存在'} onRetry={() => void loadDetail()} />
+        <ErrorBlock message={error || '抽奖不存在'} onRetry={() => setRetry((n) => n + 1)} />
       </div>
     );
   }
@@ -359,7 +222,8 @@ export function AdminLotteryPage() {
               预览发布
             </button>
           ) : null}
-          {isPublished && (lottery.mode === 'manual' || lottery.mode === 'instant' || lottery.phase === 'ended') ? (
+          {isPublished &&
+          (lottery.mode === 'manual' || lottery.mode === 'instant' || lottery.phase === 'ended') ? (
             <button
               type="button"
               className="btn btn--primary"
@@ -490,80 +354,13 @@ export function AdminLotteryPage() {
           </section>
         )}
         {(!isDraft || step === 1) && (
-          <section className="panel">
-            <div className="section-head">
-              <h2>奖品</h2>
-              <span className="muted">
-                {detail.prizes.length} 个奖品 · 共 {totalPrizes} 份
-              </span>
-            </div>
-
-            {detail.prizes.length === 0 ? (
-              isDraft ? null : (
-                <p className="muted">还没有奖品。</p>
-              )
-            ) : (
-              <div className="admin-prize-list">
-                {detail.prizes.map((prize) => (
-                  <article key={prize.id} className="admin-prize">
-                    {isDraft && editing === prize.id ? (
-                      <PrizeEditor
-                        ref={editingPrize}
-                        lotteryId={lottery.id}
-                        prize={prize}
-                        cancel={() => edit(null)}
-                        done={async () => {
-                          edit(null);
-                          await loadDetail(false);
-                        }}
-                      />
-                    ) : (
-                      <>
-                        <PrizeSummary p={prize} />
-                        <div className="form-actions">
-                          {prize.kind !== 'code' && <Reward id={prize.id} kind={prize.kind} />}
-                          {isDraft && (
-                            <>
-                              <button className="btn btn--ghost" onClick={() => canLeavePrizes(editingPrize.current) && edit(prize.id)}>
-                                编辑
-                              </button>
-                              <button
-                                className="btn btn--danger"
-                                onClick={() => deletePrize(prize)}
-                              >
-                                删除
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </article>
-                ))}
-              </div>
-            )}
-            {isDraft && (
-              <>
-                <div className={totalPrizes ? 'subpanel' : ''}>
-                  {totalPrizes > 0 && <h3>继续添加奖品</h3>}
-                  <PrizeEditor
-                    ref={newPrize}
-                    lotteryId={lottery.id}
-                    done={async () => {
-                      await loadDetail(false);
-                    }}
-                  />
-                </div>
-                {totalPrizes > 0 && (
-                  <div className="draft-next">
-                    <button className="btn btn--primary" onClick={() => visit(2)}>
-                      下一步，设置开奖方式
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </section>
+          <AdminPrizes
+            ref={prizes}
+            detail={detail}
+            refresh={() => loadDetail(false)}
+            deletePrize={deletePrize}
+            visit={visit}
+          />
         )}
         {isDraft && step >= 2 && (
           <Wizard
@@ -578,179 +375,9 @@ export function AdminLotteryPage() {
             publish={publishLottery}
           />
         )}
-        {!isDraft && (
-          <>
-            {isDrawn || lottery.mode === 'instant' ? (
-              <section className="panel">
-                <div className="section-head">
-                  <h2>中奖名单</h2>
-                  <a
-                    className="btn btn--ghost btn--sm"
-                    href={`/api/admin/lotteries/${id}/export?type=winners`}
-                  >
-                    导出中奖名单 CSV
-                  </a>
-                </div>
-                {detail.winners.length === 0 ? (
-                  <p className="muted">本场没有产生中奖者。</p>
-                ) : (
-                  <div className="table-wrap" tabIndex={0} role="region" aria-label="中奖名单">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>奖品</th>
-                          <th>序号</th>
-                          <th>用户名</th>
-                          <th>邮箱</th>
-                          <th>显示名</th>
-                          <th>开奖时间</th>
-                          <th>领取内容</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {detail.winners.map((winner) => (
-                          <tr key={`${winner.prizeId}-${winner.entryId}`}>
-                            <td>{winner.prizeName}</td>
-                            <td>{winner.rank}</td>
-                            <td>{winner.username}</td>
-                            <td>{winner.email || '—'}</td>
-                            <td>{winner.displayName}</td>
-                            <td className="nowrap">{formatDate(winner.drawnAt)}</td>
-                            <td>
-                              <Reward
-                                id={winner.prizeId}
-                                kind={detail.prizes.find((p) => p.id === winner.prizeId)!.kind}
-                                userId={winner.userId}
-                              />{' '}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            ) : null}
-
-            <section className="panel">
-              <div className="section-head">
-                <h2>参与者</h2>
-                <a
-                  className="btn btn--ghost btn--sm"
-                  href={`/api/admin/lotteries/${id}/export?type=participants`}
-                >
-                  导出参与者 CSV
-                </a>
-              </div>
-              <div className="search-form">
-                <input
-                  value={query}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    setPage(1);
-                  }}
-                  placeholder="搜索用户名、邮箱或显示名"
-                  aria-label="搜索参与者"
-                />
-              </div>
-              {participantsLoading ? (
-                <LoadingBlock label="加载参与者…" />
-              ) : !participants || participants.items.length === 0 ? (
-                <p className="muted">暂无参与者。</p>
-              ) : (
-                <div className="table-wrap" tabIndex={0} role="region" aria-label="参与者">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>用户名</th>
-                        <th>邮箱</th>
-                        <th>显示名</th>
-                        <th>参与时间</th>
-                        <th>状态</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {participants.items.map((participant) => (
-                        <tr key={participant.entryId}>
-                          <td>{participant.username}</td>
-                          <td>{participant.email || '—'}</td>
-                          <td>{participant.displayName}</td>
-                          <td className="nowrap">{formatDate(participant.joinedAt)}</td>
-                          <td>
-                            {participant.winner ? (
-                              <span className="win-tag">
-                                中奖 · {participant.winner.prizeName}（第 {participant.winner.rank}{' '}
-                                位）
-                              </span>
-                            ) : (
-                              <span className="muted">
-                                {isDrawn || lottery.mode === 'instant' ? '未中奖' : isCancelled ? '已取消' : '待开奖'}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              {participants ? (
-                <Pagination
-                  page={participants.page}
-                  total={participants.total}
-                  pageSize={participants.pageSize}
-                  onChange={setPage}
-                />
-              ) : null}
-            </section>
-            <ProofPanel
-              entryCount={lottery.entryCount}
-              ruleHash={lottery.ruleHash}
-              proof={detail.proof}
-              seedCommitment={lottery.seedCommitment}
-              lotteryId={lottery.id}
-              prizes={detail.prizes}
-              winnerEntries={detail.winners.map((winner) => ({
-                prizeId: winner.prizeId,
-                entryId: winner.entryId,
-              }))}
-            />
-          </>
-        )}{' '}
+        {!isDraft && <AdminResults detail={detail} />}
       </div>
-
-      <Modal
-        open={Boolean(confirm)}
-        title={confirm?.title || ''}
-        onClose={() => {
-          if (!confirmBusy) setConfirm(null);
-        }}
-        footer={
-          confirm ? (
-            <>
-              <button
-                type="button"
-                className="btn btn--ghost"
-                data-initial-focus
-                onClick={() => setConfirm(null)}
-                disabled={confirmBusy}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className={`btn ${confirm.danger ? 'btn--danger-solid' : 'btn--primary'}`}
-                onClick={runConfirm}
-                disabled={confirmBusy}
-              >
-                {confirmBusy ? '处理中…' : confirm.confirmLabel}
-              </button>
-            </>
-          ) : undefined
-        }
-      >
-        <p>{confirm?.message}</p>
-      </Modal>
+      {dialog}
     </div>
   );
 }
